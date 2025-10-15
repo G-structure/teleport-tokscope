@@ -45,19 +45,19 @@
 
           contents = with pkgs; [
             tokscopeEnclave
-            nodejs_18
+            nodejs_20
             socat
             bashInteractive
             coreutils
           ];
 
           config = {
-            Cmd = [ "${pkgs.nodejs_18}/bin/node" "${tokscopeEnclave}/lib/tokscope-enclave/server.js" ];
+            Cmd = [ "${pkgs.nodejs_20}/bin/node" "${tokscopeEnclave}/lib/tokscope-enclave/server.js" ];
             WorkingDir = "${tokscopeEnclave}/lib/tokscope-enclave";
             ExposedPorts = { "3000/tcp" = {}; };
             Env = [
               "NODE_ENV=production"
-              "PATH=${pkgs.nodejs_18}/bin:${pkgs.socat}/bin"
+              "PATH=${pkgs.nodejs_20}/bin:${pkgs.socat}/bin"
             ];
           };
 
@@ -71,7 +71,7 @@
 
           contents = with pkgs; [
             tokscopeEnclave
-            nodejs_18
+            nodejs_20
             docker
             curl
             cacert
@@ -80,12 +80,12 @@
           ];
 
           config = {
-            Cmd = [ "${pkgs.nodejs_18}/bin/node" "${tokscopeEnclave}/lib/tokscope-enclave/browser-manager.js" ];
+            Cmd = [ "${pkgs.nodejs_20}/bin/node" "${tokscopeEnclave}/lib/tokscope-enclave/browser-manager.js" ];
             WorkingDir = "${tokscopeEnclave}/lib/tokscope-enclave";
             Env = [
               "NODE_ENV=production"
               "DOCKER_HOST=unix:///var/run/docker.sock"
-              "PATH=${pkgs.nodejs_18}/bin:${pkgs.docker}/bin:${pkgs.curl}/bin"
+              "PATH=${pkgs.nodejs_20}/bin:${pkgs.docker}/bin:${pkgs.curl}/bin"
             ];
           };
 
@@ -101,7 +101,45 @@
         };
 
         devShells.default = pkgs.mkShell {
-          buildInputs = with pkgs; [ nodejs_18 docker ];
+          buildInputs = with pkgs; [
+            # Node.js environment
+            nodejs_20
+            nodePackages.npm
+            nodePackages.typescript
+            nodePackages.nodemon
+
+            # Container tools
+            docker
+            docker-compose
+
+            # Build tools
+            just
+            git
+
+            # Playwright browser dependencies
+            playwright-driver.browsers
+          ];
+
+          shellHook = ''
+            echo "🚀 Teleport TikTok Nooscope Development Environment"
+            echo ""
+            echo "Available commands:"
+            echo "  just setup    - Install dependencies and build"
+            echo "  just web      - Launch web interface"
+            echo "  just sample   - Sample TikTok feed"
+            echo "  just          - Show all available commands"
+            echo ""
+            echo "Node version: $(node --version)"
+            echo "npm version: $(npm --version)"
+            echo ""
+
+            # Set up Playwright
+            export PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}
+            export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true
+
+            # Ensure node_modules/.bin is in PATH
+            export PATH="$PWD/node_modules/.bin:$PATH"
+          '';
         };
       });
 }
