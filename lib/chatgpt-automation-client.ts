@@ -150,116 +150,200 @@ class ChatGPTAutomationClient {
     console.log('✅ New conversation started');
   }
 
-  async sendMessage(message: string): Promise<string> {
+  async sendMessage(message: string, maxRetries: number = 2): Promise<string> {
     if (!this.page) throw new Error('Browser not initialized');
     if (!this.currentConversation) {
       await this.startNewConversation();
     }
 
-    console.log(`📤 Sending message: "${message.substring(0, 50)}${message.length > 50 ? '...' : ''}"`);
+    let lastError: Error | null = null;
 
-    // Click on the ProseMirror editor and type the message
-    await this.page.click('div#prompt-textarea');
-    await this.page.waitForTimeout(500);
-    await this.page.keyboard.type(message);
-    await this.page.waitForTimeout(500);
+    for (let retry = 0; retry <= maxRetries; retry++) {
+      try {
+        if (retry > 0) {
+          console.log(`🔄 Retry attempt ${retry}/${maxRetries}...`);
+          console.log('⏳ Refreshing page to check for response...');
 
-    // Count current messages before sending
-    const messageCountBefore = await this.page.evaluate(() => {
-      return document.querySelectorAll('[data-message-author-role="assistant"]').length;
-    });
+          // Refresh the page
+          await this.page.reload({ waitUntil: 'domcontentloaded' });
+          await this.page.waitForTimeout(3000);
 
-    // Click send button
-    const sendButton = await this.page.locator('button[data-testid="send-button"]').first();
-    await sendButton.click();
-
-    // Wait for response with timeout
-    console.log('⏳ Waiting for response...');
-    const maxWaitSeconds = 30; // 30 seconds max before refresh
-    let attempts = 0;
-    let newMessageAppeared = false;
-
-    while (attempts < maxWaitSeconds && !newMessageAppeared) {
-      const messageCountNow = await this.page.evaluate(() => {
-        return document.querySelectorAll('[data-message-author-role="assistant"]').length;
-      });
-
-      if (messageCountNow > messageCountBefore) {
-        // New message appeared, now wait for it to finish streaming
-        await this.page.waitForTimeout(2000);
-
-        // Check if the message is still being generated
-        const isGenerating = await this.page.evaluate(() => {
-          const stopBtn = document.querySelector('button[aria-label*="Stop"]');
-          return stopBtn !== null;
-        });
-
-        if (!isGenerating) {
-          // Wait a bit more for content to render in the DOM
-          await this.page.waitForTimeout(1000);
-
-          // Verify the message actually has content
-          const hasContent = await this.page.evaluate(() => {
+          // Check if response appeared after refresh
+          const responseAfterRefresh = await this.page.evaluate(() => {
             const messages = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
             const lastMessage = messages[messages.length - 1];
             const text = lastMessage?.textContent?.trim() || '';
-            return text.length > 0;
+            const isGenerating = document.querySelector('button[aria-label*="Stop"]') !== null;
+
+            return {
+              text: text.length > 0 ? text : null,
+              isGenerating
+            };
           });
 
-          if (hasContent) {
-            newMessageAppeared = true;
-            break;
+          if (responseAfterRefresh.text && !responseAfterRefresh.isGenerating) {
+            console.log(`✅ Found response after refresh: "${responseAfterRefresh.text.substring(0, 50)}..."`);
+
+            // Store in conversation history
+            if (this.currentConversation) {
+              this.currentConversation.messages.push({
+                role: 'user',
+                content: message,
+                timestamp: new Date().toISOString()
+              });
+
+              this.currentConversation.messages.push({
+                role: 'assistant',
+                content: responseAfterRefresh.text,
+                timestamp: new Date().toISOString()
+              });
+
+              this.currentConversation.updated_at = new Date().toISOString();
+            }
+
+            console.log(`✅ Received response (${responseAfterRefresh.text.length} characters)`);
+            return responseAfterRefresh.text;
           }
-          // If no content yet, continue waiting
+
+          // No response found, will send message again
+          console.log('⚠️  No response found after refresh, sending message again...');
+        }
+
+        console.log(`📤 Sending message: "${message.substring(0, 50)}${message.length > 50 ? '...' : ''}"`);
+
+        // Click on the ProseMirror editor and type the message
+        await this.page.click('div#prompt-textarea');
+        await this.page.waitForTimeout(500);
+        await this.page.keyboard.type(message);
+        await this.page.waitForTimeout(500);
+
+        // Count current messages before sending
+        const messageCountBefore = await this.page.evaluate(() => {
+          return document.querySelectorAll('[data-message-author-role="assistant"]').length;
+        });
+
+        // Click send button
+        const sendButton = await this.page.locator('button[data-testid="send-button"]').first();
+        await sendButton.click();
+
+        // Wait for response with timeout - refresh after 30s to check
+        console.log('⏳ Waiting for response...');
+        const maxWaitSeconds = 30; // Wait 30 seconds before refresh
+        let attempts = 0;
+        let newMessageAppeared = false;
+
+        while (attempts < maxWaitSeconds && !newMessageAppeared) {
+          // Check for errors or rate limiting
+          const errorState = await this.page.evaluate(() => {
+            const errorElem = document.querySelector('[role=alert]');
+            const rateLimitElem = Array.from(document.querySelectorAll('div')).find(el =>
+              el.textContent && (el.textContent.includes('Too many requests') ||
+              el.textContent.includes('rate limit'))
+            );
+            return {
+              hasError: errorElem !== null,
+              hasRateLimit: rateLimitElem !== undefined,
+              errorText: errorElem ? errorElem.textContent?.trim() : ''
+            };
+          });
+
+          if (errorState.hasError || errorState.hasRateLimit) {
+            throw new Error(`ChatGPT error: ${errorState.errorText || 'Rate limited'}`);
+          }
+
+          const messageCountNow = await this.page.evaluate(() => {
+            return document.querySelectorAll('[data-message-author-role="assistant"]').length;
+          });
+
+          if (messageCountNow > messageCountBefore) {
+            // New message appeared, now wait for it to finish streaming
+            await this.page.waitForTimeout(2000);
+
+            // Check if the message is still being generated
+            const isGenerating = await this.page.evaluate(() => {
+              const stopBtn = document.querySelector('button[aria-label*="Stop"]');
+              return stopBtn !== null;
+            });
+
+            if (!isGenerating) {
+              // Wait a bit more for content to render in the DOM
+              await this.page.waitForTimeout(1000);
+
+              // Verify the message actually has content
+              const hasContent = await this.page.evaluate(() => {
+                const messages = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+                const lastMessage = messages[messages.length - 1];
+                const text = lastMessage?.textContent?.trim() || '';
+                return text.length > 0;
+              });
+
+              if (hasContent) {
+                newMessageAppeared = true;
+                break;
+              }
+              // If no content yet, continue waiting
+            }
+          }
+
+          await this.page.waitForTimeout(1000);
+          attempts++;
+
+          if (attempts % 10 === 0) {
+            console.log('⏳ Still waiting...');
+          }
+        }
+
+        if (!newMessageAppeared) {
+          throw new Error('Response not detected after 30 seconds');
+        }
+
+        // Extract the latest response
+        const response = await this.extractLatestResponse();
+
+        // Extract conversation UUID from URL if we don't have it yet
+        if (this.currentConversation && this.currentConversation.id.startsWith('chatgpt-')) {
+          const conversationUuid = await this.extractConversationUuid();
+          if (conversationUuid) {
+            this.currentConversation.id = conversationUuid;
+            console.log(`📝 Conversation UUID: ${conversationUuid}`);
+          }
+        }
+
+        // Store in conversation history
+        if (this.currentConversation) {
+          this.currentConversation.messages.push({
+            role: 'user',
+            content: message,
+            timestamp: new Date().toISOString()
+          });
+
+          this.currentConversation.messages.push({
+            role: 'assistant',
+            content: response,
+            timestamp: new Date().toISOString()
+          });
+
+          this.currentConversation.updated_at = new Date().toISOString();
+        }
+
+        console.log(`✅ Received response (${response.length} characters)`);
+        return response;
+
+      } catch (error: any) {
+        lastError = error;
+        console.log(`⚠️  Attempt ${retry + 1}/${maxRetries + 1} failed: ${error.message}`);
+
+        if (retry < maxRetries) {
+          console.log('   Will retry...');
         }
       }
-
-      await this.page.waitForTimeout(1000);
-      attempts++;
-
-      if (attempts % 10 === 0) {
-        console.log('⏳ Still waiting...');
-      }
     }
 
-    if (!newMessageAppeared) {
-      console.log('⚠️  Response taking too long, refreshing page...');
-      await this.page.reload({ waitUntil: 'domcontentloaded' });
-      await this.page.waitForTimeout(3000);
-      throw new Error('Response timed out - page refreshed, please try again');
-    }
-
-    // Extract the latest response
-    const response = await this.extractLatestResponse();
-
-    // Extract conversation UUID from URL if we don't have it yet
-    if (this.currentConversation && this.currentConversation.id.startsWith('chatgpt-')) {
-      const conversationUuid = await this.extractConversationUuid();
-      if (conversationUuid) {
-        this.currentConversation.id = conversationUuid;
-        console.log(`📝 Conversation UUID: ${conversationUuid}`);
-      }
-    }
-
-    // Store in conversation history
-    if (this.currentConversation) {
-      this.currentConversation.messages.push({
-        role: 'user',
-        content: message,
-        timestamp: new Date().toISOString()
-      });
-
-      this.currentConversation.messages.push({
-        role: 'assistant',
-        content: response,
-        timestamp: new Date().toISOString()
-      });
-
-      this.currentConversation.updated_at = new Date().toISOString();
-    }
-
-    console.log(`✅ Received response (${response.length} characters)`);
-    return response;
+    // If we get here, all retries failed
+    console.log('⚠️  All retry attempts exhausted, refreshing page...');
+    await this.page.reload({ waitUntil: 'domcontentloaded' });
+    await this.page.waitForTimeout(3000);
+    throw new Error(`Send message failed after ${maxRetries + 1} attempts: ${lastError?.message || 'Unknown error'}`);
   }
 
   private async extractLatestResponse(): Promise<string> {

@@ -598,6 +598,11 @@ export async function editUserMessage(
   await page.waitForTimeout(500);
 
   if (shouldSend) {
+    // Count assistant messages before sending
+    const messageCountBefore = await page.evaluate(() => {
+      return document.querySelectorAll('[data-message-author-role="assistant"]').length;
+    });
+
     // Click Send button
     await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll('button'));
@@ -615,25 +620,98 @@ export async function editUserMessage(
 
     await page.waitForTimeout(2000);
 
-    // Wait for ChatGPT to finish generating response
+    // Wait for ChatGPT to finish generating response with 30s timeout
+    console.log('⏳ Waiting for edit response...');
     let attempts = 0;
-    const maxAttempts = 60; // 60 seconds max
+    const maxAttempts = 30; // 30 seconds before refresh
+    let responseDetected = false;
 
     while (attempts < maxAttempts) {
-      const isGenerating = await page.evaluate(() => {
-        return document.querySelector('button[aria-label*="Stop"]') !== null;
+      const messageCountNow = await page.evaluate(() => {
+        return document.querySelectorAll('[data-message-author-role="assistant"]').length;
       });
 
-      if (!isGenerating) {
-        break;
+      // Check if new message appeared
+      if (messageCountNow > messageCountBefore) {
+        const isGenerating = await page.evaluate(() => {
+          return document.querySelector('button[aria-label*="Stop"]') !== null;
+        });
+
+        if (!isGenerating) {
+          // Wait a bit more for content to render
+          await page.waitForTimeout(1000);
+
+          // Verify message has content
+          const hasContent = await page.evaluate(() => {
+            const messages = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+            const lastMessage = messages[messages.length - 1];
+            const text = lastMessage?.textContent?.trim() || '';
+            return text.length > 0;
+          });
+
+          if (hasContent) {
+            responseDetected = true;
+            break;
+          }
+        }
       }
 
       await page.waitForTimeout(1000);
       attempts++;
+
+      if (attempts % 10 === 0) {
+        console.log('⏳ Still waiting...');
+      }
     }
 
-    if (attempts >= maxAttempts) {
-      console.warn('Warning: Response generation may still be in progress');
+    // If no response after 30s, refresh and check
+    if (!responseDetected) {
+      console.log('⏳ Refreshing page to check for response...');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(3000);
+
+      // Check if response appeared after refresh
+      const responseAfterRefresh = await page.evaluate(() => {
+        const messages = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+        const lastMessage = messages[messages.length - 1];
+        const text = lastMessage?.textContent?.trim() || '';
+        const isGenerating = document.querySelector('button[aria-label*="Stop"]') !== null;
+
+        return {
+          hasResponse: text.length > 0,
+          isGenerating
+        };
+      });
+
+      if (responseAfterRefresh.hasResponse && !responseAfterRefresh.isGenerating) {
+        console.log('✅ Response found after refresh');
+        responseDetected = true;
+      } else if (responseAfterRefresh.isGenerating) {
+        // Still generating, wait a bit more
+        console.log('⏳ Still generating after refresh, waiting...');
+        let extraAttempts = 0;
+        while (extraAttempts < 30) {
+          const isStillGenerating = await page.evaluate(() => {
+            return document.querySelector('button[aria-label*="Stop"]') !== null;
+          });
+
+          if (!isStillGenerating) {
+            responseDetected = true;
+            break;
+          }
+
+          await page.waitForTimeout(1000);
+          extraAttempts++;
+
+          if (extraAttempts % 10 === 0) {
+            console.log('⏳ Still waiting...');
+          }
+        }
+      }
+    }
+
+    if (!responseDetected) {
+      console.warn('⚠️  Warning: Response generation timeout or not detected');
     }
 
   } else {
