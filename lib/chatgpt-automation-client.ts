@@ -30,12 +30,26 @@ interface Message {
   timestamp: string;
 }
 
+interface MessageBranch {
+  branchIndex: number;
+  messageId: string;
+  turnId: string | null;
+  text: string;
+}
+
+interface ConversationTreeNode {
+  position: number;
+  role: 'user' | 'assistant' | 'system';
+  branches: MessageBranch[];
+}
+
 interface Conversation {
   id: string;
   title: string;
   messages: Message[];
   created_at: string;
   updated_at: string;
+  tree?: ConversationTreeNode[];  // Optional: full branch tree
 }
 
 interface Options {
@@ -639,6 +653,289 @@ class ChatGPTAutomationClient {
       }
     };
   }
+
+  /**
+   * Extract conversation with all branches
+   * Navigates through all conversation branches and collects complete conversation tree
+   *
+   * IMPORTANT: ChatGPT's branching model means that navigating a branch at ANY position
+   * affects all subsequent messages. So we extract the full path for each branch variant.
+   */
+  async extractConversationWithBranches(conversationUrl: string): Promise<Conversation> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    console.log(`🔍 Extracting conversation with branches from ${conversationUrl}...`);
+
+    await this.page.goto(conversationUrl, { waitUntil: 'domcontentloaded' });
+    await this.page.waitForTimeout(2000);
+
+    // STRATEGY: Find the FIRST message with branches, navigate to each variant,
+    // and for each variant extract the COMPLETE conversation path.
+    // This ensures we capture all branch variants of all subsequent messages.
+
+    // Helper: Extract full conversation path (all messages)
+    const extractFullPath = async () => {
+      return await this.page!.evaluate(() => {
+        const messages = Array.from(document.querySelectorAll('[data-message-author-role]'));
+
+        return messages.map((msg, idx) => {
+          // Get branch info for this message
+          let branchInfo: { currentBranch: number; totalBranches: number } | null = null;
+          let container = msg.parentElement;
+          let depth = 0;
+
+          while (container && depth < 10) {
+            const counterText = container.textContent;
+            const match = counterText?.match(/(\d+)\s*\/\s*(\d+)/);
+
+            if (match) {
+              branchInfo = {
+                currentBranch: parseInt(match[1]),
+                totalBranches: parseInt(match[2])
+              };
+              break;
+            }
+
+            container = container.parentElement;
+            depth++;
+          }
+
+          return {
+            position: idx,
+            role: msg.getAttribute('data-message-author-role') as string,
+            messageId: msg.getAttribute('data-message-id') as string,
+            turnId: msg.getAttribute('data-turn-id') as string | null,
+            text: msg.textContent?.trim() || '',
+            branchInfo
+          };
+        });
+      });
+    };
+
+    // Helper: Navigate to specific branch number for a message
+    const navigateToBranch = async (msgIndex: number, targetBranch: number) => {
+      while (true) {
+        const current = await this.page!.evaluate((idx: number) => {
+          const messages = Array.from(document.querySelectorAll('[data-message-author-role]'));
+          const msg = messages[idx];
+          if (!msg) return null;
+
+          let container = msg.parentElement;
+          let depth = 0;
+
+          while (container && depth < 10) {
+            const counterText = container.textContent;
+            const match = counterText?.match(/(\d+)\s*\/\s*(\d+)/);
+
+            if (match) {
+              return parseInt(match[1]);
+            }
+
+            container = container.parentElement;
+            depth++;
+          }
+
+          return null;
+        }, msgIndex);
+
+        if (current === null) break;
+        if (current === targetBranch) break;
+
+        // Navigate next or previous
+        if (current < targetBranch) {
+          const clicked = await this.page!.evaluate((idx: number) => {
+            const messages = Array.from(document.querySelectorAll('[data-message-author-role]'));
+            const msg = messages[idx];
+            if (!msg) return false;
+
+            let container = msg.parentElement;
+            let depth = 0;
+
+            while (container && depth < 10) {
+              const buttons = Array.from(container.querySelectorAll('button'));
+              const nextBtn = buttons.find((b: Element) =>
+                b.getAttribute('aria-label')?.includes('Next response')
+              ) as HTMLButtonElement | undefined;
+
+              if (nextBtn && !nextBtn.disabled) {
+                nextBtn.click();
+                return true;
+              }
+
+              container = container.parentElement;
+              depth++;
+            }
+
+            return false;
+          }, msgIndex);
+
+          if (!clicked) break;
+          await this.page!.waitForTimeout(800);
+        } else {
+          const clicked = await this.page!.evaluate((idx: number) => {
+            const messages = Array.from(document.querySelectorAll('[data-message-author-role]'));
+            const msg = messages[idx];
+            if (!msg) return false;
+
+            let container = msg.parentElement;
+            let depth = 0;
+
+            while (container && depth < 10) {
+              const buttons = Array.from(container.querySelectorAll('button'));
+              const prevBtn = buttons.find((b: Element) =>
+                b.getAttribute('aria-label')?.includes('Previous response')
+              ) as HTMLButtonElement | undefined;
+
+              if (prevBtn && !prevBtn.disabled) {
+                prevBtn.click();
+                return true;
+              }
+
+              container = container.parentElement;
+              depth++;
+            }
+
+            return false;
+          }, msgIndex);
+
+          if (!clicked) break;
+          await this.page!.waitForTimeout(800);
+        }
+      }
+    };
+
+    // Step 1: Extract initial path
+    const initialPath = await extractFullPath();
+    console.log(`  Found ${initialPath.length} messages`);
+
+    // Find first branch point
+    let firstBranchPoint = -1;
+    let branchInfo: { currentBranch: number; totalBranches: number } | null = null;
+
+    for (let i = 0; i < initialPath.length; i++) {
+      if (initialPath[i].branchInfo && initialPath[i].branchInfo!.totalBranches > 1) {
+        firstBranchPoint = i;
+        branchInfo = initialPath[i].branchInfo!;
+        break;
+      }
+    }
+
+    // If no branches, return simple linear conversation
+    if (firstBranchPoint === -1) {
+      const tree: ConversationTreeNode[] = initialPath.map(msg => ({
+        position: msg.position,
+        role: msg.role as 'user' | 'assistant' | 'system',
+        branches: [{
+          branchIndex: 1,
+          messageId: msg.messageId || '',
+          turnId: msg.turnId,
+          text: msg.text
+        }]
+      }));
+
+      const conversationData = await this.page.evaluate(() => {
+        const titleEl = document.querySelector('title');
+        const title = titleEl?.textContent?.replace(' | ChatGPT', '').trim() || 'Untitled';
+        const id = window.location.pathname.replace('/c/', '');
+        return { id, title };
+      });
+
+      return {
+        id: conversationData.id,
+        title: conversationData.title,
+        messages: initialPath.map(m => ({
+          role: m.role as 'user' | 'assistant' | 'system',
+          content: m.text,
+          timestamp: new Date().toISOString()
+        })),
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        tree
+      };
+    }
+
+    console.log(`  Branch point at message ${firstBranchPoint}, ${branchInfo!.totalBranches} branches`);
+
+    // Step 2: Extract each branch path
+    const allPaths: Array<{ branchNumber: number; messages: any[] }> = [];
+
+    for (let branchIdx = 1; branchIdx <= branchInfo!.totalBranches; branchIdx++) {
+      await navigateToBranch(firstBranchPoint, branchIdx);
+      await this.page.waitForTimeout(1000);
+
+      const path = await extractFullPath();
+      allPaths.push({
+        branchNumber: branchIdx,
+        messages: path
+      });
+
+      console.log(`  ✅ Extracted branch ${branchIdx}: ${path.length} messages`);
+    }
+
+    // Step 3: Merge paths into tree structure
+    const maxPosition = Math.max(...allPaths.flatMap(p => p.messages.map((m: any) => m.position)));
+    const tree: ConversationTreeNode[] = [];
+
+    for (let pos = 0; pos <= maxPosition; pos++) {
+      const variants: MessageBranch[] = [];
+
+      allPaths.forEach(path => {
+        const msg = path.messages.find((m: any) => m.position === pos);
+        if (msg) {
+          variants.push({
+            branchIndex: path.branchNumber,
+            messageId: msg.messageId || '',
+            turnId: msg.turnId,
+            text: msg.text
+          });
+        }
+      });
+
+      if (variants.length > 0) {
+        // Deduplicate by messageId + text
+        const unique: MessageBranch[] = [];
+        const seen = new Set<string>();
+
+        variants.forEach(v => {
+          const key = `${v.messageId}-${v.text.substring(0, 50)}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            unique.push(v);
+          }
+        });
+
+        tree.push({
+          position: pos,
+          role: allPaths[0].messages[pos]?.role as 'user' | 'assistant' | 'system',
+          branches: unique
+        });
+      }
+    }
+
+    // Get conversation metadata
+    const conversationData = await this.page.evaluate(() => {
+      const titleEl = document.querySelector('title');
+      const title = titleEl?.textContent?.replace(' | ChatGPT', '').trim() || 'Untitled';
+      const id = window.location.pathname.replace('/c/', '');
+      return { id, title };
+    });
+
+    console.log(`  ✅ Extracted conversation with branches`);
+
+    return {
+      id: conversationData.id,
+      title: conversationData.title,
+      messages: allPaths[0].messages.map((m: any) => ({
+        role: m.role as 'user' | 'assistant' | 'system',
+        content: m.text,
+        timestamp: new Date().toISOString()
+      })),
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      tree
+    };
+  }
+
 }
 
 export = ChatGPTAutomationClient;

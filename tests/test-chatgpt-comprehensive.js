@@ -489,7 +489,103 @@ async function testUserMessageInteractions(page, userMessages, results) {
 }
 
 /**
- * Test 5: ChatGPT Automation Client
+ * Test 5: Branch Extraction
+ */
+async function testBranchExtraction(conversationUrl, results) {
+  console.log('\n🧪 Test Category: Branch Extraction');
+  console.log('─'.repeat(60));
+
+  let client = null;
+
+  try {
+    console.log('  → Initializing client for branch extraction...');
+    client = new ChatGPTAutomationClient(
+      { cookies: [] },
+      { cdpUrl: CDP_URL }
+    );
+
+    await client.initialize();
+
+    console.log('  → Extracting conversation with branches...');
+    const conversation = await client.extractConversationWithBranches(conversationUrl);
+
+    results.addTest('Branch Extraction', 'Extract conversation', 'pass',
+      `${conversation.tree?.length || 0} nodes extracted`);
+    console.log(`    ✅ Extracted ${conversation.tree?.length || 0} tree nodes`);
+
+    // Count branched nodes
+    const branchedNodes = conversation.tree?.filter(n => n.branches.length > 1) || [];
+
+    if (branchedNodes.length > 0) {
+      results.addTest('Branch Extraction', 'Detect branches', 'pass',
+        `Found ${branchedNodes.length} branched nodes`);
+      console.log(`    ✅ Found ${branchedNodes.length} branched nodes`);
+
+      // Verify branch structure
+      let totalVariants = 0;
+      branchedNodes.forEach(node => {
+        totalVariants += node.branches.length;
+        console.log(`       Position ${node.position} (${node.role}): ${node.branches.length} variants`);
+      });
+
+      results.addTest('Branch Extraction', 'Extract branch variants', 'pass',
+        `${totalVariants} total variants`);
+      console.log(`    ✅ Extracted ${totalVariants} total branch variants`);
+
+      // Verify each branch has required fields
+      let allValid = true;
+      for (const node of branchedNodes) {
+        for (const branch of node.branches) {
+          if (!branch.messageId || !branch.text || typeof branch.branchIndex !== 'number') {
+            allValid = false;
+            break;
+          }
+        }
+      }
+
+      if (allValid) {
+        results.addTest('Branch Extraction', 'Validate branch data', 'pass',
+          'All branches have required fields');
+        console.log('    ✅ All branches have valid data structure');
+      } else {
+        results.addTest('Branch Extraction', 'Validate branch data', 'fail',
+          'Some branches missing required fields');
+        console.log('    ❌ Some branches have invalid data');
+      }
+
+    } else {
+      results.addTest('Branch Extraction', 'Detect branches', 'skip',
+        'No branches in conversation');
+      console.log('    ⏭️  No branches found (linear conversation)');
+    }
+
+    // Verify tree structure
+    if (conversation.tree && conversation.tree.length > 0) {
+      const hasValidPositions = conversation.tree.every((node, idx) => node.position === idx);
+
+      if (hasValidPositions) {
+        results.addTest('Branch Extraction', 'Tree structure integrity', 'pass',
+          'All positions sequential');
+        console.log('    ✅ Tree structure valid');
+      } else {
+        results.addTest('Branch Extraction', 'Tree structure integrity', 'fail',
+          'Position numbering incorrect');
+        console.log('    ❌ Tree structure invalid');
+      }
+    }
+
+  } catch (error) {
+    results.addTest('Branch Extraction', 'Branch extraction suite', 'fail', error.message);
+    console.log(`    ❌ Failed: ${error.message}`);
+  } finally {
+    if (client) {
+      await client.cleanup();
+    }
+  }
+}
+
+/**
+ * Test 6: ChatGPT Automation Client
  */
 async function testAutomationClient(results) {
   console.log('\n🧪 Test Category: ChatGPT Automation Client');
@@ -660,6 +756,11 @@ async function main() {
 
     // Test 5: User message interactions (now has 3 user messages from batch test!)
     await testUserMessageInteractions(page, userMessages, results);
+
+    // Test 6: Branch extraction (use the batch conversation which has branches from edits)
+    if (batchConversationId) {
+      await testBranchExtraction(`https://chatgpt.com/c/${batchConversationId}`, results);
+    }
 
   } catch (error) {
     console.error(`\n❌ Test suite error: ${error.message}`);
