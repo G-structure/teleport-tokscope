@@ -1,4 +1,5 @@
 import { chromium, Browser, Page, BrowserContext } from 'playwright';
+import ConversationStateManager from './chatgpt-conversation-state';
 
 interface Cookie {
   name: string;
@@ -62,6 +63,7 @@ class ChatGPTAutomationClient {
   private page: Page | null = null;
   private cdpUrl: string;
   private currentConversation: Conversation | null = null;
+  private stateManager: ConversationStateManager | null = null;
 
   constructor(sessionData: SessionData, options: Options = {}) {
     this.sessionData = sessionData;
@@ -129,7 +131,7 @@ class ChatGPTAutomationClient {
     return !isLoginPage;
   }
 
-  async startNewConversation(): Promise<void> {
+  async startNewConversation(trackState: boolean = true): Promise<void> {
     if (!this.page) throw new Error('Browser not initialized');
 
     console.log('💬 Starting new conversation...');
@@ -162,6 +164,13 @@ class ChatGPTAutomationClient {
     };
 
     console.log('✅ New conversation started');
+
+    // Initialize state tracking if enabled
+    if (trackState) {
+      // Will initialize state manager once we get the real conversation UUID
+      // (after first message is sent)
+      console.log('📊 State tracking enabled - will initialize after first message');
+    }
   }
 
   async sendMessage(message: string, maxRetries: number = 2): Promise<string> {
@@ -320,6 +329,12 @@ class ChatGPTAutomationClient {
           if (conversationUuid) {
             this.currentConversation.id = conversationUuid;
             console.log(`📝 Conversation UUID: ${conversationUuid}`);
+
+            // Initialize state manager now that we have the real UUID
+            if (!this.stateManager) {
+              this.stateManager = new ConversationStateManager(conversationUuid);
+              await this.stateManager.initialize();
+            }
           }
         }
 
@@ -338,6 +353,40 @@ class ChatGPTAutomationClient {
           });
 
           this.currentConversation.updated_at = new Date().toISOString();
+
+          // Record to state manager
+          if (this.stateManager) {
+            const { getAllMessages } = await import('./chatgpt-message-interactions');
+            const messages = await getAllMessages(this.page);
+
+            // Record user message
+            const userMsg = messages[messages.length - 2]; // Second to last
+            if (userMsg && userMsg.role === 'user') {
+              await this.stateManager.recordMessage(
+                userMsg.index,
+                'user',
+                userMsg.messageId,
+                message,
+                1, // Branch index 1 for new messages
+                'user',
+                userMsg.turnId
+              );
+            }
+
+            // Record assistant response
+            const assistantMsg = messages[messages.length - 1]; // Last message
+            if (assistantMsg && assistantMsg.role === 'assistant') {
+              await this.stateManager.recordMessage(
+                assistantMsg.index,
+                'assistant',
+                assistantMsg.messageId,
+                response,
+                1, // Branch index 1 for new messages
+                'response',
+                assistantMsg.turnId
+              );
+            }
+          }
         }
 
         console.log(`✅ Received response (${response.length} characters)`);
@@ -557,8 +606,136 @@ class ChatGPTAutomationClient {
     }
   }
 
+  /**
+   * Load an existing conversation by UUID
+   * @param conversationId - The conversation UUID
+   * @param trackState - Whether to track state (default: true)
+   */
+  async loadConversation(conversationId: string, trackState: boolean = true): Promise<void> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    console.log(`📂 Loading conversation ${conversationId}...`);
+
+    // Initialize state manager if tracking enabled
+    if (trackState) {
+      this.stateManager = new ConversationStateManager(conversationId);
+      await this.stateManager.initialize();
+    }
+
+    // Navigate to conversation
+    const url = `https://chatgpt.com/c/${conversationId}`;
+    await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+    await this.page.waitForTimeout(2000);
+
+    // Set current conversation
+    this.currentConversation = {
+      id: conversationId,
+      title: await this.page.evaluate(() => {
+        const titleEl = document.querySelector('title');
+        return titleEl?.textContent?.replace(' | ChatGPT', '').trim() || 'Untitled';
+      }),
+      messages: [],
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+
+    console.log(`✅ Loaded conversation: ${this.currentConversation.title}`);
+
+    // Sync state from DOM if tracking
+    if (trackState && this.stateManager) {
+      await this.syncStateFromDOM();
+    }
+  }
+
+  /**
+   * Sync state from DOM
+   * Queries current messages in browser and updates state file
+   */
+  async syncStateFromDOM(): Promise<void> {
+    if (!this.page || !this.stateManager) {
+      throw new Error('Browser or state manager not initialized');
+    }
+
+    console.log('🔄 Syncing state from DOM...');
+
+    const { getAllMessages, getBranchInfo, getMessageText } = await import('./chatgpt-message-interactions');
+    const messages = await getAllMessages(this.page);
+
+    for (const msg of messages) {
+      const branchInfo = await getBranchInfo(this.page, msg.messageId);
+      const text = await getMessageText(this.page, msg.messageId);
+
+      // Check if this message/branch already exists in state
+      const existingBranches = this.stateManager.getBranchesAtPosition(msg.index);
+      const branchExists = existingBranches.some(
+        b => b.branchIndex === branchInfo.current && b.messageId === msg.messageId
+      );
+
+      if (!branchExists) {
+        // New branch discovered - add it
+        await this.stateManager.recordMessage(
+          msg.index,
+          msg.role,
+          msg.messageId,
+          text,
+          branchInfo.current,
+          'response', // Unknown how it was created
+          msg.turnId
+        );
+      }
+    }
+
+    console.log('✅ State synced from DOM');
+  }
+
+  /**
+   * Get current branch path (derived from DOM)
+   * Returns array like [1, 2, 1, 3] representing branch indices at each position
+   */
+  async getCurrentBranchPath(): Promise<number[]> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    const { getAllMessages, getBranchInfo } = await import('./chatgpt-message-interactions');
+    const messages = await getAllMessages(this.page);
+
+    const path: number[] = [];
+    for (const msg of messages) {
+      const branchInfo = await getBranchInfo(this.page, msg.messageId);
+      path.push(branchInfo.current);
+    }
+
+    return path;
+  }
+
+  /**
+   * Get branches at a specific position from state
+   */
+  getBranchesAtPosition(position: number) {
+    if (!this.stateManager) {
+      throw new Error('State manager not initialized');
+    }
+    return this.stateManager.getBranchesAtPosition(position);
+  }
+
+  /**
+   * Get conversation state
+   */
+  getConversationState() {
+    if (!this.stateManager) {
+      throw new Error('State manager not initialized');
+    }
+    return this.stateManager.getState();
+  }
+
   async cleanup(): Promise<void> {
     console.log('🧹 Cleaning up browser automation...');
+
+    // Release state manager lock and save
+    if (this.stateManager) {
+      await this.stateManager.cleanup();
+      this.stateManager = null;
+    }
+
     if (this.browser) {
       await this.browser.close();
       this.browser = null;
@@ -652,6 +829,69 @@ class ChatGPTAutomationClient {
         extraction_method: 'chatgpt-automation-client'
       }
     };
+  }
+
+  /**
+   * Regenerate an assistant message (creates a new branch)
+   * @param messageId - The message ID of the assistant message to regenerate
+   * @returns The new branch number that was created
+   */
+  async regenerateAssistantMessage(messageId: string): Promise<number> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    const { regenerateResponse, getAllMessages, getMessageText } = await import('./chatgpt-message-interactions');
+
+    // Find message position before regenerating
+    const messagesBefore = await getAllMessages(this.page);
+    const msgBefore = messagesBefore.find(m => m.messageId === messageId);
+    const position = msgBefore?.index || 0;
+
+    // Trigger regeneration
+    const newBranchIndex = await regenerateResponse(this.page, messageId);
+
+    // Record to state manager
+    if (this.stateManager) {
+      const messagesAfter = await getAllMessages(this.page);
+      const newMsg = messagesAfter[position];
+
+      if (newMsg && newMsg.role === 'assistant') {
+        const text = await getMessageText(this.page, newMsg.messageId);
+
+        await this.stateManager.recordRegenerate(
+          position,
+          newMsg.messageId,
+          newBranchIndex,
+          text,
+          newMsg.turnId
+        );
+      }
+    }
+
+    return newBranchIndex;
+  }
+
+  /**
+   * Navigate to a specific branch for a message
+   * @param messageId - The message ID
+   * @param branchIndex - The branch number to navigate to (1-indexed)
+   */
+  async navigateToMessageBranch(messageId: string, branchIndex: number): Promise<void> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    const { navigateToBranch } = await import('./chatgpt-message-interactions');
+    await navigateToBranch(this.page, messageId, branchIndex);
+  }
+
+  /**
+   * Get branch information for a message
+   * @param messageId - The message ID
+   * @returns Branch info with current/total branches and navigation availability
+   */
+  async getMessageBranchInfo(messageId: string): Promise<{current: number, total: number, hasPrevious: boolean, hasNext: boolean}> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    const { getBranchInfo } = await import('./chatgpt-message-interactions');
+    return await getBranchInfo(this.page, messageId);
   }
 
   /**

@@ -31,6 +31,13 @@ export interface RatingState {
   canClickBad: boolean;
 }
 
+export interface BranchInfo {
+  current: number;      // Current branch number (1-indexed)
+  total: number;        // Total number of branches
+  hasPrevious: boolean; // Has previous branch button
+  hasNext: boolean;     // Has next branch button
+}
+
 /**
  * Get all messages in the current conversation with their metadata
  */
@@ -450,8 +457,344 @@ export async function getConversationId(page: Page): Promise<string | null> {
 }
 
 /**
+ * Get branch information for a message
+ * Returns current branch index, total branches, and navigation availability
+ */
+export async function getBranchInfo(page: Page, messageId: string): Promise<BranchInfo> {
+  return await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    // Walk up parent tree to find branch navigation UI
+    let container = messageElem.parentElement;
+    let depth = 0;
+
+    while (container && depth < 10) {
+      // Look for branch counter text (e.g., "2 / 3")
+      const counterMatch = container.textContent?.match(/(\d+)\s*\/\s*(\d+)/);
+
+      if (counterMatch) {
+        const current = parseInt(counterMatch[1]);
+        const total = parseInt(counterMatch[2]);
+
+        // Check for navigation buttons
+        const buttons = Array.from(container.querySelectorAll('button'));
+        const hasPrevious = buttons.some((b: Element) =>
+          b.getAttribute('aria-label')?.includes('Previous response')
+        );
+        const hasNext = buttons.some((b: Element) =>
+          b.getAttribute('aria-label')?.includes('Next response')
+        );
+
+        return { current, total, hasPrevious, hasNext };
+      }
+
+      container = container.parentElement;
+      depth++;
+    }
+
+    // No branches found - single message
+    return { current: 1, total: 1, hasPrevious: false, hasNext: false };
+  }, messageId);
+}
+
+/**
+ * Navigate to the next branch of a message
+ * Creates a new branch path in the conversation
+ */
+export async function navigateNextBranch(page: Page, messageId: string): Promise<void> {
+  const clicked = await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    let container = messageElem.parentElement;
+    let depth = 0;
+
+    while (container && depth < 10) {
+      const buttons = Array.from(container.querySelectorAll('button'));
+      const nextBtn = buttons.find((b: Element) =>
+        b.getAttribute('aria-label')?.includes('Next response')
+      ) as HTMLButtonElement | undefined;
+
+      if (nextBtn && !nextBtn.disabled) {
+        nextBtn.click();
+        return true;
+      }
+
+      container = container.parentElement;
+      depth++;
+    }
+
+    return false;
+  }, messageId);
+
+  if (!clicked) {
+    throw new Error('Next branch button not found or disabled');
+  }
+
+  await page.waitForTimeout(800); // Wait for branch navigation
+}
+
+/**
+ * Navigate to the previous branch of a message
+ * Creates a new branch path in the conversation
+ */
+export async function navigatePreviousBranch(page: Page, messageId: string): Promise<void> {
+  const clicked = await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    let container = messageElem.parentElement;
+    let depth = 0;
+
+    while (container && depth < 10) {
+      const buttons = Array.from(container.querySelectorAll('button'));
+      const prevBtn = buttons.find((b: Element) =>
+        b.getAttribute('aria-label')?.includes('Previous response')
+      ) as HTMLButtonElement | undefined;
+
+      if (prevBtn && !prevBtn.disabled) {
+        prevBtn.click();
+        return true;
+      }
+
+      container = container.parentElement;
+      depth++;
+    }
+
+    return false;
+  }, messageId);
+
+  if (!clicked) {
+    throw new Error('Previous branch button not found or disabled');
+  }
+
+  await page.waitForTimeout(800); // Wait for branch navigation
+}
+
+/**
+ * Navigate to a specific branch index for a message
+ * @param page - Playwright page
+ * @param messageId - The message ID
+ * @param targetBranch - The branch number to navigate to (1-indexed)
+ */
+export async function navigateToBranch(page: Page, messageId: string, targetBranch: number): Promise<void> {
+  let attempts = 0;
+  const maxAttempts = 20; // Prevent infinite loops
+
+  while (attempts < maxAttempts) {
+    const info = await getBranchInfo(page, messageId);
+
+    if (info.current === targetBranch) {
+      return; // Already at target branch
+    }
+
+    if (targetBranch < 1 || targetBranch > info.total) {
+      throw new Error(`Branch ${targetBranch} out of range (1-${info.total})`);
+    }
+
+    // Navigate towards target
+    if (info.current < targetBranch) {
+      if (!info.hasNext) {
+        throw new Error(`Cannot navigate to branch ${targetBranch}, no next button`);
+      }
+      await navigateNextBranch(page, messageId);
+    } else {
+      if (!info.hasPrevious) {
+        throw new Error(`Cannot navigate to branch ${targetBranch}, no previous button`);
+      }
+      await navigatePreviousBranch(page, messageId);
+    }
+
+    attempts++;
+  }
+
+  throw new Error(`Failed to navigate to branch ${targetBranch} after ${maxAttempts} attempts`);
+}
+
+/**
+ * Regenerate an assistant message (creates a new branch)
+ * Clicks the regenerate button and waits for the new response
+ *
+ * NOTE: ChatGPT only shows the regenerate button on the LAST assistant message.
+ * If you need to regenerate an earlier message, you must first navigate to a branch
+ * where that message is the last one, or edit the user message before it.
+ *
+ * @returns The new branch number that was created
+ */
+export async function regenerateResponse(page: Page, messageId: string): Promise<number> {
+  // Check if this is the last assistant message
+  const allMessages = await getAllMessages(page);
+  const assistantMessages = allMessages.filter(m => m.role === 'assistant');
+  const isLastAssistant = assistantMessages[assistantMessages.length - 1]?.messageId === messageId;
+
+  if (!isLastAssistant) {
+    throw new Error(
+      `Cannot regenerate message ${messageId}: Regenerate button only appears on the last assistant message. ` +
+      `This message is at position ${allMessages.findIndex(m => m.messageId === messageId)} but last assistant is at position ${allMessages.findIndex(m => m.messageId === assistantMessages[assistantMessages.length - 1]?.messageId)}`
+    );
+  }
+
+  // Get current branch info before regenerating
+  const beforeInfo = await getBranchInfo(page, messageId);
+
+  // Scroll message into view and hover
+  await hoverMessage(page, messageId);
+  await page.waitForTimeout(500);
+
+  // Look for regenerate button - it might be an icon button without aria-label
+  const regenerateClicked = await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    // Scroll to bottom of page where regenerate button appears
+    window.scrollTo(0, document.body.scrollHeight);
+
+    // Wait a moment for UI to settle
+    const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+    // Look for regenerate button in various locations
+    const findRegenerateButton = (): HTMLButtonElement | null => {
+      // Strategy 1: Look for button below the message with regenerate-related classes or SVG icons
+      const allButtons = Array.from(document.querySelectorAll('button'));
+
+      for (const btn of allButtons) {
+        const label = btn.getAttribute('aria-label');
+        const title = btn.getAttribute('title');
+        const btnText = btn.textContent?.toLowerCase() || '';
+
+        // Check for regenerate-related text
+        if (
+          label?.toLowerCase().includes('regenerat') ||
+          label?.toLowerCase().includes('try again') ||
+          title?.toLowerCase().includes('regenerat') ||
+          btnText.includes('regenerat') ||
+          btnText.includes('try again')
+        ) {
+          return btn as HTMLButtonElement;
+        }
+
+        // Check for circular arrow SVG (common regenerate icon)
+        const svg = btn.querySelector('svg');
+        if (svg) {
+          const svgPath = svg.querySelector('path');
+          if (svgPath) {
+            const d = svgPath.getAttribute('d') || '';
+            // Circular/arrow path indicators
+            if (d.includes('M4 4') || d.includes('rotate') || btn.className.includes('regenerate')) {
+              // Additional check: must be near our message
+              const rect = btn.getBoundingClientRect();
+              if (rect.top > 0 && rect.left > 0) {
+                return btn as HTMLButtonElement;
+              }
+            }
+          }
+        }
+      }
+
+      return null;
+    };
+
+    const btn = findRegenerateButton();
+    if (btn && !btn.disabled) {
+      btn.click();
+      return true;
+    }
+
+    return false;
+  }, messageId);
+
+  if (!regenerateClicked) {
+    // Try to find ANY button near the message and list them for debugging
+    const availableButtons = await page.evaluate((id: string) => {
+      const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+      if (!messageElem) return [];
+
+      let container = messageElem.parentElement;
+      let depth = 0;
+      const buttons: string[] = [];
+
+      while (container && depth < 15) {
+        const btns = Array.from(container.querySelectorAll('button'));
+        btns.forEach(b => {
+          const label = b.getAttribute('aria-label');
+          const text = b.textContent?.trim();
+          if (label || text) {
+            buttons.push(`"${label || text}"`);
+          }
+        });
+        container = container.parentElement;
+        depth++;
+      }
+
+      return [...new Set(buttons)];
+    }, messageId);
+
+    throw new Error(
+      `Regenerate button not found for message ${messageId}. ` +
+      `Available buttons: ${availableButtons.join(', ') || '(none)'}`
+    );
+  }
+
+  await page.waitForTimeout(2000);
+
+  // Wait for response generation to complete
+  console.log('⏳ Waiting for regenerated response...');
+  let attempts = 0;
+  const maxAttempts = 60; // 60 seconds timeout
+
+  while (attempts < maxAttempts) {
+    const isGenerating = await page.evaluate(() => {
+      return document.querySelector('button[aria-label*="Stop"]') !== null;
+    });
+
+    if (!isGenerating) {
+      // Wait a bit more for content to render
+      await page.waitForTimeout(1000);
+
+      // Verify message has content
+      const hasContent = await page.evaluate((id: string) => {
+        const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+        const text = messageElem?.textContent?.trim() || '';
+        return text.length > 0;
+      }, messageId);
+
+      if (hasContent) {
+        break;
+      }
+    }
+
+    await page.waitForTimeout(1000);
+    attempts++;
+
+    if (attempts % 10 === 0) {
+      console.log('⏳ Still generating...');
+    }
+  }
+
+  if (attempts >= maxAttempts) {
+    throw new Error('Regenerate timeout - response not detected');
+  }
+
+  // Get new branch info
+  const afterInfo = await getBranchInfo(page, messageId);
+
+  console.log(`✅ Regenerated: branch ${afterInfo.current} of ${afterInfo.total}`);
+  return afterInfo.current;
+}
+
+/**
  * Retry generating a response (clicks retry/regenerate button)
  * This appears in the "More actions" menu as "Retry" or after clicking the retry icon
+ * @deprecated Use regenerateResponse() instead for better reliability
  */
 export async function retryResponse(page: Page, messageId: string): Promise<void> {
   // Open more actions menu
@@ -541,13 +884,23 @@ export async function copyUserMessage(page: Page, messageId: string): Promise<vo
  * @param shouldSend - If true, sends the edit (regenerates responses). If false, cancels.
  *
  * WARNING: If shouldSend is true, this will regenerate ALL subsequent responses in the conversation
+ *
+ * @returns The new message ID after editing (when shouldSend is true), or the original ID (when cancelled)
  */
 export async function editUserMessage(
   page: Page,
   messageId: string,
   newText: string,
   shouldSend: boolean = false
-): Promise<void> {
+): Promise<string> {
+  // Get the message index/position before editing
+  const originalIndex = await page.evaluate((id: string) => {
+    const messages = Array.from(document.querySelectorAll('[data-message-author-role]'));
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) throw new Error('Message not found');
+    return messages.indexOf(messageElem);
+  }, messageId);
+
   // Hover to reveal Edit button
   await hoverMessage(page, messageId);
 
@@ -714,6 +1067,19 @@ export async function editUserMessage(
       console.warn('⚠️  Warning: Response generation timeout or not detected');
     }
 
+    // Get the new message ID at the same position
+    const newMessageId = await page.evaluate((index: number) => {
+      const messages = Array.from(document.querySelectorAll('[data-message-author-role]'));
+      const messageElem = messages[index];
+      return messageElem?.getAttribute('data-message-id') || null;
+    }, originalIndex);
+
+    if (!newMessageId) {
+      throw new Error('Failed to find new message ID after edit');
+    }
+
+    return newMessageId;
+
   } else {
     // Click Cancel button
     await page.evaluate(() => {
@@ -731,5 +1097,8 @@ export async function editUserMessage(
     });
 
     await page.waitForTimeout(500);
+
+    // When cancelled, return the original message ID (unchanged)
+    return messageId;
   }
 }
