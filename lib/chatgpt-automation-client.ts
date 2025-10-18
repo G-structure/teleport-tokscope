@@ -195,8 +195,22 @@ class ChatGPTAutomationClient {
         });
 
         if (!isGenerating) {
-          newMessageAppeared = true;
-          break;
+          // Wait a bit more for content to render in the DOM
+          await this.page.waitForTimeout(1000);
+
+          // Verify the message actually has content
+          const hasContent = await this.page.evaluate(() => {
+            const messages = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+            const lastMessage = messages[messages.length - 1];
+            const text = lastMessage?.textContent?.trim() || '';
+            return text.length > 0;
+          });
+
+          if (hasContent) {
+            newMessageAppeared = true;
+            break;
+          }
+          // If no content yet, continue waiting
         }
       }
 
