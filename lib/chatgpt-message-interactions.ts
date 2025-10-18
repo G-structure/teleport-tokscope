@@ -474,3 +474,184 @@ export async function retryResponse(page: Page, messageId: string): Promise<void
     }
   });
 }
+
+/**
+ * Get all user messages in the current conversation
+ */
+export async function getUserMessages(page: Page): Promise<MessageMetadata[]> {
+  const messages = await getAllMessages(page);
+  return messages.filter(m => m.role === 'user');
+}
+
+/**
+ * Get all assistant messages in the current conversation
+ */
+export async function getAssistantMessages(page: Page): Promise<MessageMetadata[]> {
+  const messages = await getAllMessages(page);
+  return messages.filter(m => m.role === 'assistant');
+}
+
+/**
+ * Get the text content of a specific message
+ */
+export async function getMessageText(page: Page, messageId: string): Promise<string> {
+  return await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+    return messageElem.textContent?.trim() || '';
+  }, messageId);
+}
+
+/**
+ * Hover over a message to reveal action buttons
+ * Useful before performing actions on messages where buttons need to be visible
+ */
+export async function hoverMessage(page: Page, messageId: string): Promise<void> {
+  // Scroll into view first
+  await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (messageElem) {
+      messageElem.scrollIntoView({ behavior: 'instant', block: 'center' });
+    }
+  }, messageId);
+
+  await page.waitForTimeout(300);
+
+  // Hover over the message to reveal buttons
+  await page.hover(`[data-message-id="${messageId}"]`);
+  await page.waitForTimeout(500);
+}
+
+/**
+ * Copy a user message's text (combines hover + copy)
+ * This is a convenience function specifically for user messages
+ */
+export async function copyUserMessage(page: Page, messageId: string): Promise<void> {
+  await hoverMessage(page, messageId);
+  await copyMessage(page, messageId);
+}
+
+/**
+ * Edit a user message with new text
+ * @param page - Playwright page object
+ * @param messageId - The message ID to edit
+ * @param newText - The new message text
+ * @param shouldSend - If true, sends the edit (regenerates responses). If false, cancels.
+ *
+ * WARNING: If shouldSend is true, this will regenerate ALL subsequent responses in the conversation
+ */
+export async function editUserMessage(
+  page: Page,
+  messageId: string,
+  newText: string,
+  shouldSend: boolean = false
+): Promise<void> {
+  // Hover to reveal Edit button
+  await hoverMessage(page, messageId);
+
+  // Click Edit button
+  await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) throw new Error('Message not found');
+
+    let container = messageElem.parentElement;
+    let depth = 0;
+
+    while (container && depth < 5) {
+      const editBtn = container.querySelector('button[aria-label="Edit message"]');
+      if (editBtn) {
+        (editBtn as HTMLButtonElement).click();
+        return;
+      }
+      container = container.parentElement;
+      depth++;
+    }
+
+    throw new Error('Edit button not found');
+  }, messageId);
+
+  // Wait for edit UI to appear
+  await page.waitForTimeout(1000);
+
+  // Find the textarea and update the text
+  const textareaUpdated = await page.evaluate((text: string) => {
+    const textareas = Array.from(document.querySelectorAll('textarea'));
+    const visibleTextarea = textareas.find(ta =>
+      ta.offsetParent !== null && ta.value?.trim().length > 0
+    );
+
+    if (visibleTextarea) {
+      visibleTextarea.value = text;
+      visibleTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+
+    return false;
+  }, newText);
+
+  if (!textareaUpdated) {
+    throw new Error('Could not find or update textarea in edit mode');
+  }
+
+  await page.waitForTimeout(500);
+
+  if (shouldSend) {
+    // Click Send button
+    await page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('button'));
+      const sendBtn = buttons.find(btn =>
+        btn.textContent?.trim() === 'Send' &&
+        btn.offsetParent !== null
+      );
+
+      if (sendBtn) {
+        (sendBtn as HTMLButtonElement).click();
+      } else {
+        throw new Error('Send button not found');
+      }
+    });
+
+    await page.waitForTimeout(2000);
+
+    // Wait for ChatGPT to finish generating response
+    let attempts = 0;
+    const maxAttempts = 60; // 60 seconds max
+
+    while (attempts < maxAttempts) {
+      const isGenerating = await page.evaluate(() => {
+        return document.querySelector('button[aria-label*="Stop"]') !== null;
+      });
+
+      if (!isGenerating) {
+        break;
+      }
+
+      await page.waitForTimeout(1000);
+      attempts++;
+    }
+
+    if (attempts >= maxAttempts) {
+      console.warn('Warning: Response generation may still be in progress');
+    }
+
+  } else {
+    // Click Cancel button
+    await page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('button'));
+      const cancelBtn = buttons.find(btn =>
+        btn.textContent?.trim() === 'Cancel' &&
+        btn.offsetParent !== null
+      );
+
+      if (cancelBtn) {
+        (cancelBtn as HTMLButtonElement).click();
+      } else {
+        throw new Error('Cancel button not found');
+      }
+    });
+
+    await page.waitForTimeout(500);
+  }
+}
