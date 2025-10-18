@@ -458,6 +458,16 @@ class ChatGPTAutomationClient {
     return this.currentConversation;
   }
 
+  /**
+   * Get the current page instance (for advanced usage)
+   */
+  getPage(): Page {
+    if (!this.page) {
+      throw new Error('Page not initialized');
+    }
+    return this.page;
+  }
+
   async exportConversation(): Promise<Conversation> {
     return this.getCurrentConversation();
   }
