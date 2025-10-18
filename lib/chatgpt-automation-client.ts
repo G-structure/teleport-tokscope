@@ -140,7 +140,7 @@ class ChatGPTAutomationClient {
     }
 
     this.currentConversation = {
-      id: this.generateConversationId(),
+      id: this.generateConversationId(), // Temporary ID, will be updated after first message
       title: 'New Conversation',
       messages: [],
       created_at: new Date().toISOString(),
@@ -217,6 +217,15 @@ class ChatGPTAutomationClient {
 
     // Extract the latest response
     const response = await this.extractLatestResponse();
+
+    // Extract conversation UUID from URL if we don't have it yet
+    if (this.currentConversation && this.currentConversation.id.startsWith('chatgpt-')) {
+      const conversationUuid = await this.extractConversationUuid();
+      if (conversationUuid) {
+        this.currentConversation.id = conversationUuid;
+        console.log(`📝 Conversation UUID: ${conversationUuid}`);
+      }
+    }
 
     // Store in conversation history
     if (this.currentConversation) {
@@ -403,6 +412,20 @@ class ChatGPTAutomationClient {
 
   private generateConversationId(): string {
     return `chatgpt-${Date.now()}-${Math.random().toString(36).substring(7)}`;
+  }
+
+  private async extractConversationUuid(): Promise<string | null> {
+    if (!this.page) return null;
+
+    try {
+      const uuid = await this.page.evaluate(() => {
+        const match = window.location.pathname.match(/^\/c\/(.+)$/);
+        return match ? match[1] : null;
+      });
+      return uuid;
+    } catch (error) {
+      return null;
+    }
   }
 
   async testConnection(): Promise<boolean> {
