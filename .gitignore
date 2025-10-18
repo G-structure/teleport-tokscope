@@ -88,3 +88,5 @@ temp/
 
 # Claude artifacts (optional)
 .claude/
+
+output

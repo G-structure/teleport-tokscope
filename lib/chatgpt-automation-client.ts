@@ -1,0 +1,523 @@
+import { chromium, Browser, Page, BrowserContext } from 'playwright';
+
+interface Cookie {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: 'Strict' | 'Lax' | 'None';
+}
+
+interface User {
+  email?: string;
+  name?: string;
+  userId?: string;
+}
+
+interface SessionData {
+  user?: User;
+  cookies?: Cookie[];
+  tokens?: any;
+  metadata?: any;
+}
+
+interface Message {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp: string;
+}
+
+interface Conversation {
+  id: string;
+  title: string;
+  messages: Message[];
+  created_at: string;
+  updated_at: string;
+}
+
+interface Options {
+  cdpUrl?: string;
+}
+
+class ChatGPTAutomationClient {
+  private sessionData: SessionData;
+  private browser: Browser | null = null;
+  private page: Page | null = null;
+  private cdpUrl: string;
+  private currentConversation: Conversation | null = null;
+
+  constructor(sessionData: SessionData, options: Options = {}) {
+    this.sessionData = sessionData;
+    this.cdpUrl = options.cdpUrl || 'http://127.0.0.1:9222';
+  }
+
+  async initialize(): Promise<void> {
+    console.log(`🚀 Initializing ChatGPT Browser Automation for ${this.sessionData?.user?.email || 'anonymous'}`);
+
+    await this.connectToBrowser();
+    await this.loadSessionCookies();
+
+    console.log('✅ Browser automation initialized');
+  }
+
+  private async connectToBrowser(): Promise<void> {
+    console.log(`🔌 Connecting to browser via CDP: ${this.cdpUrl}...`);
+    this.browser = await chromium.connectOverCDP(this.cdpUrl, { timeout: 10000 });
+
+    const contexts = this.browser.contexts();
+    const context = contexts[0] || await this.browser.newContext();
+
+    const pages = context.pages();
+    this.page = pages[0] || await context.newPage();
+
+    this.page.setDefaultTimeout(30000);
+    this.page.setDefaultNavigationTimeout(30000);
+
+    console.log('✅ Connected to browser automation');
+  }
+
+  private async loadSessionCookies(): Promise<void> {
+    if (!this.page) return;
+
+    console.log('🍪 Loading session cookies...');
+
+    if (this.sessionData?.cookies?.length) {
+      await this.page.context().addCookies(this.sessionData.cookies);
+      console.log(`✅ Loaded ${this.sessionData.cookies.length} session cookies`);
+    } else {
+      console.log('⚠️ No session cookies provided - authentication may be required');
+    }
+  }
+
+  async navigateToChatGPT(): Promise<void> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    console.log('🌐 Navigating to ChatGPT...');
+    await this.page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded' });
+    await this.page.waitForTimeout(2000);
+    console.log('✅ Navigated to ChatGPT');
+  }
+
+  async isAuthenticated(): Promise<boolean> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    await this.navigateToChatGPT();
+
+    // Check if we're on the login page or see the chat interface
+    const isLoginPage = await this.page.evaluate(() => {
+      return window.location.href.includes('/auth/login') ||
+             document.querySelector('button[data-testid="login-button"]') !== null;
+    });
+
+    return !isLoginPage;
+  }
+
+  async startNewConversation(): Promise<void> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    console.log('💬 Starting new conversation...');
+
+    const isAuth = await this.isAuthenticated();
+    if (!isAuth) {
+      throw new Error('Not authenticated. Please authenticate first.');
+    }
+
+    // Navigate to main page to start fresh
+    await this.navigateToChatGPT();
+
+    // Look for "New chat" button and click it
+    try {
+      const newChatButton = await this.page.locator('a[href="/"], button:has-text("New chat")').first();
+      if (await newChatButton.isVisible()) {
+        await newChatButton.click();
+        await this.page.waitForTimeout(1000);
+      }
+    } catch (error) {
+      // Already on new chat page
+    }
+
+    this.currentConversation = {
+      id: this.generateConversationId(),
+      title: 'New Conversation',
+      messages: [],
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+
+    console.log('✅ New conversation started');
+  }
+
+  async sendMessage(message: string): Promise<string> {
+    if (!this.page) throw new Error('Browser not initialized');
+    if (!this.currentConversation) {
+      await this.startNewConversation();
+    }
+
+    console.log(`📤 Sending message: "${message.substring(0, 50)}${message.length > 50 ? '...' : ''}"`);
+
+    // Click on the ProseMirror editor and type the message
+    await this.page.click('div#prompt-textarea');
+    await this.page.waitForTimeout(500);
+    await this.page.keyboard.type(message);
+    await this.page.waitForTimeout(500);
+
+    // Count current messages before sending
+    const messageCountBefore = await this.page.evaluate(() => {
+      return document.querySelectorAll('[data-message-author-role="assistant"]').length;
+    });
+
+    // Click send button
+    const sendButton = await this.page.locator('button[data-testid="send-button"]').first();
+    await sendButton.click();
+
+    // Wait for response with timeout
+    console.log('⏳ Waiting for response...');
+    const maxWaitSeconds = 30; // 30 seconds max before refresh
+    let attempts = 0;
+    let newMessageAppeared = false;
+
+    while (attempts < maxWaitSeconds && !newMessageAppeared) {
+      const messageCountNow = await this.page.evaluate(() => {
+        return document.querySelectorAll('[data-message-author-role="assistant"]').length;
+      });
+
+      if (messageCountNow > messageCountBefore) {
+        // New message appeared, now wait for it to finish streaming
+        await this.page.waitForTimeout(2000);
+
+        // Check if the message is still being generated
+        const isGenerating = await this.page.evaluate(() => {
+          const stopBtn = document.querySelector('button[aria-label*="Stop"]');
+          return stopBtn !== null;
+        });
+
+        if (!isGenerating) {
+          newMessageAppeared = true;
+          break;
+        }
+      }
+
+      await this.page.waitForTimeout(1000);
+      attempts++;
+
+      if (attempts % 10 === 0) {
+        console.log('⏳ Still waiting...');
+      }
+    }
+
+    if (!newMessageAppeared) {
+      console.log('⚠️  Response taking too long, refreshing page...');
+      await this.page.reload({ waitUntil: 'domcontentloaded' });
+      await this.page.waitForTimeout(3000);
+      throw new Error('Response timed out - page refreshed, please try again');
+    }
+
+    // Extract the latest response
+    const response = await this.extractLatestResponse();
+
+    // Store in conversation history
+    if (this.currentConversation) {
+      this.currentConversation.messages.push({
+        role: 'user',
+        content: message,
+        timestamp: new Date().toISOString()
+      });
+
+      this.currentConversation.messages.push({
+        role: 'assistant',
+        content: response,
+        timestamp: new Date().toISOString()
+      });
+
+      this.currentConversation.updated_at = new Date().toISOString();
+    }
+
+    console.log(`✅ Received response (${response.length} characters)`);
+    return response;
+  }
+
+  private async extractLatestResponse(): Promise<string> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    // Try multiple selectors to find the response
+    const response = await this.page.evaluate(() => {
+      // Look for the last assistant message in the conversation
+      const messages = Array.from(document.querySelectorAll('[data-message-author-role="assistant"], .agent-turn'));
+      const lastMessage = messages[messages.length - 1];
+
+      if (lastMessage) {
+        return lastMessage.textContent?.trim() || '';
+      }
+
+      return '';
+    });
+
+    if (!response) {
+      throw new Error('Failed to extract response from ChatGPT');
+    }
+
+    return response;
+  }
+
+  async batchConversation(messages: string[]): Promise<Conversation> {
+    console.log(`🔄 Starting batch conversation with ${messages.length} messages...`);
+
+    await this.startNewConversation();
+
+    for (let i = 0; i < messages.length; i++) {
+      console.log(`\n📨 Message ${i + 1}/${messages.length}`);
+      await this.sendMessage(messages[i]);
+
+      // Small delay between messages
+      if (i < messages.length - 1) {
+        await this.page?.waitForTimeout(1000);
+      }
+    }
+
+    console.log('\n✅ Batch conversation complete');
+    return this.getCurrentConversation();
+  }
+
+  getCurrentConversation(): Conversation {
+    if (!this.currentConversation) {
+      throw new Error('No active conversation');
+    }
+    return this.currentConversation;
+  }
+
+  async exportConversation(): Promise<Conversation> {
+    return this.getCurrentConversation();
+  }
+
+  async getAllConversations(): Promise<Array<{id: string, title: string, url: string}>> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    console.log('📚 Fetching all conversations from sidebar...');
+
+    await this.navigateToChatGPT();
+
+    const conversations = await this.page.evaluate(() => {
+      const chatLinks = Array.from(document.querySelectorAll('a'))
+        .filter(el => {
+          const href = el.getAttribute('href');
+          return href && href.startsWith('/c/');
+        })
+        .map(el => {
+          const href = el.getAttribute('href') || '';
+          const id = href.replace('/c/', '');
+          return {
+            id,
+            title: el.textContent?.trim() || 'Untitled',
+            url: `https://chatgpt.com${href}`
+          };
+        });
+
+      // Deduplicate by id
+      const seen = new Set();
+      return chatLinks.filter(conv => {
+        if (seen.has(conv.id)) return false;
+        seen.add(conv.id);
+        return true;
+      });
+    });
+
+    console.log(`✅ Found ${conversations.length} conversations`);
+    return conversations;
+  }
+
+  async extractConversationData(conversationUrl: string): Promise<Conversation> {
+    if (!this.page) throw new Error('Browser not initialized');
+
+    console.log(`🔍 Extracting conversation from ${conversationUrl}...`);
+
+    await this.page.goto(conversationUrl, { waitUntil: 'domcontentloaded' });
+    await this.page.waitForTimeout(2000);
+
+    const conversationData = await this.page.evaluate(() => {
+      const messages: Message[] = [];
+
+      // Find all message groups
+      const messageElements = Array.from(document.querySelectorAll('[data-message-author-role]'));
+
+      messageElements.forEach(el => {
+        const role = el.getAttribute('data-message-author-role');
+        const content = el.textContent?.trim() || '';
+
+        if (role && content) {
+          messages.push({
+            role: role as 'user' | 'assistant' | 'system',
+            content,
+            timestamp: new Date().toISOString()
+          });
+        }
+      });
+
+      // Get conversation title
+      const titleEl = document.querySelector('title');
+      const title = titleEl?.textContent?.replace(' | ChatGPT', '').trim() || 'Untitled';
+
+      // Get conversation ID from URL
+      const id = window.location.pathname.replace('/c/', '');
+
+      return { id, title, messages };
+    });
+
+    console.log(`  ✅ Extracted ${conversationData.messages.length} messages`);
+
+    return {
+      id: conversationData.id,
+      title: conversationData.title,
+      messages: conversationData.messages,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+  }
+
+  async exportAllConversations(): Promise<Conversation[]> {
+    console.log('📦 Exporting all conversations...');
+
+    const conversationList = await this.getAllConversations();
+    const allConversations: Conversation[] = [];
+
+    for (let i = 0; i < conversationList.length; i++) {
+      const conv = conversationList[i];
+      console.log(`\n[${i + 1}/${conversationList.length}] ${conv.title}`);
+
+      try {
+        const data = await this.extractConversationData(conv.url);
+        allConversations.push(data);
+      } catch (error: any) {
+        console.error(`  ❌ Failed: ${error.message}`);
+      }
+
+      // Small delay between conversations
+      await this.page?.waitForTimeout(1000);
+    }
+
+    console.log(`\n✅ Successfully exported ${allConversations.length}/${conversationList.length} conversations`);
+    return allConversations;
+  }
+
+  private generateConversationId(): string {
+    return `chatgpt-${Date.now()}-${Math.random().toString(36).substring(7)}`;
+  }
+
+  async testConnection(): Promise<boolean> {
+    try {
+      if (!this.browser) {
+        await this.connectToBrowser();
+      }
+
+      if (!this.page) throw new Error('Page not available');
+
+      await this.page.goto('https://chatgpt.com', { timeout: 10000 });
+      console.log('✅ Browser automation connection test successful');
+      return true;
+    } catch (error: any) {
+      console.error(`❌ Browser automation test failed: ${error.message}`);
+      return false;
+    }
+  }
+
+  async cleanup(): Promise<void> {
+    console.log('🧹 Cleaning up browser automation...');
+    if (this.browser) {
+      await this.browser.close();
+      this.browser = null;
+      this.page = null;
+    }
+  }
+
+  // Static auth extraction methods
+  static async extractUserData(page: Page): Promise<User> {
+    const userData = await page.evaluate(() => {
+      try {
+        // Try to extract from various possible locations
+        const methods = [
+          () => {
+            // Check for user data in __NEXT_DATA__
+            const nextData = document.querySelector('#__NEXT_DATA__');
+            if (nextData) {
+              const data = JSON.parse(nextData.textContent || '{}');
+              const user = data.props?.pageProps?.user;
+              if (user) {
+                return {
+                  email: user.email,
+                  name: user.name,
+                  userId: user.id
+                };
+              }
+            }
+            return null;
+          },
+          () => {
+            // Check localStorage
+            const userStr = localStorage.getItem('user');
+            if (userStr) {
+              const user = JSON.parse(userStr);
+              return {
+                email: user.email,
+                name: user.name,
+                userId: user.id
+              };
+            }
+            return null;
+          }
+        ];
+
+        for (const method of methods) {
+          try {
+            const result = method();
+            if (result && (result.email || result.name)) {
+              return result;
+            }
+          } catch (e) {
+            // Continue to next method
+          }
+        }
+
+        return null;
+      } catch (error) {
+        return null;
+      }
+    });
+
+    if (userData && (userData.email || userData.name)) {
+      return userData;
+    }
+
+    return {
+      email: undefined,
+      name: undefined,
+      userId: undefined
+    };
+  }
+
+  static async extractAuthData(page: Page): Promise<SessionData> {
+    await page.goto('https://chatgpt.com/', {
+      waitUntil: 'domcontentloaded',
+      timeout: 30000
+    });
+
+    await page.waitForTimeout(3000);
+
+    const userData = await ChatGPTAutomationClient.extractUserData(page);
+    const cookies = await page.context().cookies();
+
+    return {
+      user: userData,
+      cookies: cookies,
+      tokens: {},
+      metadata: {
+        extracted_at: new Date().toISOString(),
+        user_agent: await page.evaluate(() => navigator.userAgent),
+        extraction_method: 'chatgpt-automation-client'
+      }
+    };
+  }
+}
+
+export = ChatGPTAutomationClient;
