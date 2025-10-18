@@ -1,0 +1,476 @@
+/**
+ * ChatGPT Message Interactions
+ *
+ * Utilities for interacting with individual messages in ChatGPT conversations.
+ * Each message has a persistent data-message-id that can be used to target specific messages.
+ */
+
+import { Page } from 'playwright';
+
+export interface MessageMetadata {
+  messageId: string;
+  turnId: string | null;
+  role: 'user' | 'assistant';
+  index: number;
+  testId: string;
+}
+
+export interface MessageActions {
+  copy: boolean;
+  good: boolean;
+  bad: boolean;
+  share: boolean;
+  more: boolean;
+  edit: boolean;  // For user messages
+}
+
+export interface RatingState {
+  isGoodSelected: boolean;
+  isBadSelected: boolean;
+  canClickGood: boolean;
+  canClickBad: boolean;
+}
+
+/**
+ * Get all messages in the current conversation with their metadata
+ */
+export async function getAllMessages(page: Page): Promise<MessageMetadata[]> {
+  return await page.evaluate(() => {
+    const messages: MessageMetadata[] = [];
+    const messageElements = document.querySelectorAll('[data-message-author-role]');
+
+    messageElements.forEach((elem, index) => {
+      messages.push({
+        messageId: elem.getAttribute('data-message-id') || '',
+        turnId: elem.getAttribute('data-turn-id'),
+        role: elem.getAttribute('data-message-author-role') as 'user' | 'assistant',
+        index,
+        testId: elem.getAttribute('data-testid') || ''
+      });
+    });
+
+    return messages;
+  });
+}
+
+/**
+ * Get message by index (0-based)
+ */
+export async function getMessageByIndex(page: Page, index: number): Promise<MessageMetadata | null> {
+  const messages = await getAllMessages(page);
+  return messages[index] || null;
+}
+
+/**
+ * Get message by ID
+ */
+export async function getMessageById(page: Page, messageId: string): Promise<MessageMetadata | null> {
+  const messages = await getAllMessages(page);
+  return messages.find(m => m.messageId === messageId) || null;
+}
+
+/**
+ * Click the "Copy" button for a specific message (not code block copy buttons)
+ */
+export async function copyMessage(page: Page, messageId: string): Promise<void> {
+  await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    // Walk up the parent chain to find the copy button (not in code blocks)
+    let container = messageElem.parentElement;
+    let button: HTMLButtonElement | null = null;
+    let depth = 0;
+
+    while (container && depth < 5) {
+      const copyButtons = Array.from(container.querySelectorAll('button[aria-label="Copy"]')) as HTMLButtonElement[];
+
+      // Find copy button that's NOT inside a code block
+      for (const btn of copyButtons) {
+        const isInCodeBlock = btn.closest('pre, code, [class*="code-block"]') !== null;
+        if (!isInCodeBlock) {
+          button = btn;
+          break;
+        }
+      }
+
+      if (button) break;
+      container = container.parentElement;
+      depth++;
+    }
+
+    if (!button) {
+      throw new Error(`Copy button not found for message ${id}`);
+    }
+
+    button.click();
+  }, messageId);
+}
+
+/**
+ * Get the current rating state of a message
+ */
+export async function getRatingState(page: Page, messageId: string): Promise<RatingState> {
+  return await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    let container = messageElem.parentElement;
+    let depth = 0;
+
+    while (container && depth < 5) {
+      const goodBtn = container.querySelector('button[aria-label="Good response"]');
+      const badBtn = container.querySelector('button[aria-label="Bad response"]');
+
+      if (goodBtn || badBtn) {
+        const isGoodSelected = goodBtn?.getAttribute('aria-pressed') === 'true';
+        const isBadSelected = badBtn?.getAttribute('aria-pressed') === 'true';
+
+        return {
+          isGoodSelected,
+          isBadSelected,
+          canClickGood: goodBtn !== null,
+          canClickBad: badBtn !== null
+        };
+      }
+
+      container = container.parentElement;
+      depth++;
+    }
+
+    return {
+      isGoodSelected: false,
+      isBadSelected: false,
+      canClickGood: false,
+      canClickBad: false
+    };
+  }, messageId);
+}
+
+/**
+ * Mark a message as "Good response"
+ * If already marked as good, this will deselect it
+ * If marked as bad, this will first deselect bad, then mark as good
+ */
+export async function markAsGood(page: Page, messageId: string): Promise<void> {
+  const state = await getRatingState(page, messageId);
+
+  if (state.isBadSelected) {
+    // First deselect bad
+    await clickMessageAction(page, messageId, 'Bad response');
+    await page.waitForTimeout(300); // Wait for UI update
+  }
+
+  // Now click good (either to select or deselect)
+  await clickMessageAction(page, messageId, 'Good response');
+}
+
+/**
+ * Mark a message as "Bad response"
+ * If already marked as bad, this will deselect it
+ * If marked as good, this will first deselect good, then mark as bad
+ */
+export async function markAsBad(page: Page, messageId: string): Promise<void> {
+  const state = await getRatingState(page, messageId);
+
+  if (state.isGoodSelected) {
+    // First deselect good
+    await clickMessageAction(page, messageId, 'Good response');
+    await page.waitForTimeout(300); // Wait for UI update
+  }
+
+  // Now click bad (either to select or deselect)
+  await clickMessageAction(page, messageId, 'Bad response');
+}
+
+/**
+ * Toggle good rating (select if not selected, deselect if selected)
+ */
+export async function toggleGoodRating(page: Page, messageId: string): Promise<void> {
+  await clickMessageAction(page, messageId, 'Good response');
+}
+
+/**
+ * Toggle bad rating (select if not selected, deselect if selected)
+ */
+export async function toggleBadRating(page: Page, messageId: string): Promise<void> {
+  await clickMessageAction(page, messageId, 'Bad response');
+}
+
+/**
+ * Clear any rating on a message (deselect both good and bad)
+ */
+export async function clearRating(page: Page, messageId: string): Promise<void> {
+  const state = await getRatingState(page, messageId);
+
+  if (state.isGoodSelected) {
+    await clickMessageAction(page, messageId, 'Good response');
+  } else if (state.isBadSelected) {
+    await clickMessageAction(page, messageId, 'Bad response');
+  }
+}
+
+/**
+ * Click the "Share" button for a message
+ * This opens the share dialog - you'll need to handle the dialog separately
+ */
+export async function shareMessage(page: Page, messageId: string): Promise<void> {
+  await clickMessageAction(page, messageId, 'Share');
+}
+
+/**
+ * Click the "More actions" button for a message
+ * This opens a dropdown menu with additional options
+ * Note: The button toggles - clicking it when menu is open will close it
+ *
+ * Known issue: The first call sometimes fails due to page state. This function
+ * automatically retries once if the menu doesn't open on the first attempt.
+ */
+export async function openMoreActions(page: Page, messageId: string): Promise<void> {
+  // Helper function to attempt opening the menu
+  const attemptOpen = async (): Promise<boolean> => {
+    // Close any existing open menus
+    await closeMoreActions(page);
+    await page.waitForTimeout(500);
+
+    // Scroll message into view and prepare to click
+    const buttonSelector = await page.evaluate((id: string) => {
+      const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+      if (!messageElem) {
+        throw new Error(`Message not found: ${id}`);
+      }
+
+      messageElem.scrollIntoView({ behavior: 'instant', block: 'center' });
+
+      // Find the closest "More actions" button
+      let container = messageElem.parentElement;
+      let depth = 0;
+      let closestButton: HTMLElement | null = null;
+      let minDepth = 999;
+
+      while (container && depth < 10) {
+        const directButtons = Array.from(container.querySelectorAll(':scope > * button[aria-label="More actions"]')) as HTMLElement[];
+
+        if (directButtons.length > 0) {
+          closestButton = directButtons[0];
+          minDepth = depth;
+          break;
+        }
+
+        const anyButtons = Array.from(container.querySelectorAll('button[aria-label="More actions"]')) as HTMLElement[];
+        if (anyButtons.length > 0 && depth < minDepth) {
+          closestButton = anyButtons[0];
+          minDepth = depth;
+        }
+
+        container = container.parentElement;
+        depth++;
+      }
+
+      if (!closestButton) {
+        throw new Error('More actions button not found');
+      }
+
+      const tempId = 'temp-more-actions-' + Math.random().toString(36).substring(7);
+      closestButton.setAttribute('data-temp-id', tempId);
+      return tempId;
+    }, messageId);
+
+    await page.waitForTimeout(200);
+
+    // Hover over the message to make buttons appear
+    const messageSelector = `[data-message-id="${messageId}"]`;
+    await page.hover(messageSelector);
+    await page.waitForTimeout(100);
+
+    // Click the button
+    await page.click(`[data-temp-id="${buttonSelector}"]`, { force: true });
+    await page.waitForTimeout(300);
+
+    // Clean up temp ID
+    await page.evaluate((tempId: string) => {
+      const button = document.querySelector(`[data-temp-id="${tempId}"]`);
+      if (button) {
+        button.removeAttribute('data-temp-id');
+      }
+    }, buttonSelector);
+
+    // Check if menu opened
+    return await page.evaluate(() => {
+      return document.querySelector('[role="menu"][data-state="open"]') !== null;
+    });
+  };
+
+  // First attempt
+  const firstAttemptSuccess = await attemptOpen();
+
+  // If first attempt failed, retry once
+  if (!firstAttemptSuccess) {
+    await page.waitForTimeout(500);
+    const secondAttemptSuccess = await attemptOpen();
+
+    if (!secondAttemptSuccess) {
+      throw new Error('Failed to open More actions menu after 2 attempts');
+    }
+  }
+}
+
+/**
+ * Close the More actions menu if it's open
+ */
+export async function closeMoreActions(page: Page): Promise<void> {
+  const isOpen = await page.evaluate(() => {
+    return document.querySelector('[role="menu"][data-state="open"]') !== null;
+  });
+
+  if (isOpen) {
+    await page.keyboard.press('Escape');
+  }
+}
+
+/**
+ * Edit a user message (only works for user messages)
+ */
+export async function editMessage(page: Page, messageId: string, newText: string): Promise<void> {
+  // Click edit button
+  await clickMessageAction(page, messageId, 'Edit message');
+
+  // Wait for edit textarea to appear
+  await page.waitForTimeout(500);
+
+  // Find and fill the textarea
+  await page.evaluate(({ id, text }: { id: string; text: string }) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) throw new Error('Message not found');
+
+    const textarea = messageElem.querySelector('textarea') as HTMLTextAreaElement;
+    if (!textarea) throw new Error('Edit textarea not found');
+
+    textarea.value = text;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  }, { id: messageId, text: newText });
+
+  // Submit the edit (usually Enter key or a submit button)
+  await page.keyboard.press('Enter');
+}
+
+/**
+ * Generic function to click action buttons near a message
+ *
+ * Note: Action buttons are siblings of the message element, not children
+ */
+async function clickMessageAction(page: Page, messageId: string, ariaLabel: string): Promise<void> {
+  await page.evaluate(({ id, label }: { id: string; label: string }) => {
+    // The action buttons are typically in a grandparent or ancestor element
+    // We need to find buttons that are contextually associated with this message
+
+    // Strategy: Find the message element, then search up the tree for the button
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    // Walk up the parent chain to find action buttons (typically at grandparent level)
+    let container = messageElem.parentElement;
+    let button: HTMLButtonElement | null = null;
+    let depth = 0;
+
+    while (container && depth < 5) {
+      button = container.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
+      if (button) break;
+      container = container.parentElement;
+      depth++;
+    }
+
+    if (!button) {
+      throw new Error(`Button "${label}" not found for message ${id}`);
+    }
+
+    button.click();
+  }, { id: messageId, label: ariaLabel });
+}
+
+/**
+ * Get available actions for a message
+ */
+export async function getAvailableActions(page: Page, messageId: string): Promise<MessageActions> {
+  return await page.evaluate((id: string) => {
+    const messageElem = document.querySelector(`[data-message-id="${id}"]`);
+    if (!messageElem) {
+      throw new Error(`Message not found: ${id}`);
+    }
+
+    // Walk up parent chain to find action buttons container
+    let container = messageElem.parentElement;
+    let depth = 0;
+
+    while (container && depth < 5) {
+      // Check if this level has action buttons
+      const hasActions = container.querySelector('button[aria-label="Good response"]') !== null ||
+                        container.querySelector('button[aria-label="More actions"]') !== null;
+
+      if (hasActions) {
+        return {
+          copy: container.querySelector('button[aria-label="Copy"]') !== null,
+          good: container.querySelector('button[aria-label="Good response"]') !== null,
+          bad: container.querySelector('button[aria-label="Bad response"]') !== null,
+          share: container.querySelector('button[aria-label="Share"]') !== null,
+          more: container.querySelector('button[aria-label="More actions"]') !== null,
+          edit: container.querySelector('button[aria-label="Edit message"]') !== null
+        };
+      }
+
+      container = container.parentElement;
+      depth++;
+    }
+
+    // Fallback - no actions found
+    return {
+      copy: false,
+      good: false,
+      bad: false,
+      share: false,
+      more: false,
+      edit: false
+    };
+  }, messageId);
+}
+
+/**
+ * Get the conversation ID from the URL
+ */
+export async function getConversationId(page: Page): Promise<string | null> {
+  const url = page.url();
+  const match = url.match(/\/c\/([a-f0-9-]+)/);
+  return match ? match[1] : null;
+}
+
+/**
+ * Retry generating a response (clicks retry/regenerate button)
+ * This appears in the "More actions" menu as "Retry" or after clicking the retry icon
+ */
+export async function retryResponse(page: Page, messageId: string): Promise<void> {
+  // Open more actions menu
+  await openMoreActions(page, messageId);
+
+  // Wait for menu to appear
+  await page.waitForTimeout(300);
+
+  // Click "Retry" or "Branch in new chat" option
+  await page.evaluate(() => {
+    // Look for retry button in the dropdown that just appeared
+    const retryButton = Array.from(document.querySelectorAll('button'))
+      .find(btn => btn.textContent?.includes('Try again') ||
+                   btn.textContent?.includes('Retry'));
+
+    if (retryButton) {
+      (retryButton as HTMLButtonElement).click();
+    } else {
+      throw new Error('Retry button not found in menu');
+    }
+  });
+}
