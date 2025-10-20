@@ -4,11 +4,33 @@
  * Minimal types needed for ChatGPT-compatible API
  */
 
-export interface OpenAIMessage {
-  role: 'system' | 'user' | 'assistant';
-  content: string;
-  name?: string;
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string; // JSON string
+  };
 }
+
+export interface OpenAIMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | null;
+  name?: string;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string; // For tool role messages
+}
+
+export interface Tool {
+  type: 'function';
+  function: {
+    name: string;
+    description?: string;
+    parameters?: any; // JSON Schema
+  };
+}
+
+export type ToolChoice = 'auto' | 'none' | { type: 'function'; function: { name: string } };
 
 export interface ChatCompletionRequest {
   model?: string;
@@ -17,6 +39,8 @@ export interface ChatCompletionRequest {
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
+  tools?: Tool[];
+  tool_choice?: ToolChoice;
   // Custom extensions
   conversation_id?: string; // Optional: force specific conversation
   branch_path?: number[];   // Optional: force specific branch path
@@ -26,9 +50,10 @@ export interface ChatCompletionChoice {
   index: number;
   message: {
     role: 'assistant';
-    content: string;
+    content: string | null;
+    tool_calls?: ToolCall[];
   };
-  finish_reason: 'stop' | 'length' | null;
+  finish_reason: 'stop' | 'length' | 'tool_calls' | null;
 }
 
 export interface ChatCompletionResponse {

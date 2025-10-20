@@ -135,7 +135,30 @@ export class ChatGPTOpenAIAPI {
       // Request matches existing messages - return cached response
       console.log(`   Request matches ${request.messages.length} messages, conversation has ${messages.length}`);
 
-      // Find the assistant response that follows the user's last message
+      const lastMessage = request.messages[request.messages.length - 1];
+
+      // If request ends with assistant message, we're retrieving that exact message
+      if (lastMessage.role === 'assistant') {
+        const lastMessageIndex = request.messages.length - 1;
+
+        if (messages.length > lastMessageIndex) {
+          const cachedMessage = messages[lastMessageIndex];
+
+          if (cachedMessage && cachedMessage.role === 'assistant') {
+            console.log(`   ✅ Returning cached assistant message at position ${lastMessageIndex}`);
+
+            const { getMessageText } = await import('./chatgpt-message-interactions');
+            const cachedResponse = await getMessageText(client.getPage(), cachedMessage.messageId);
+
+            const conversation = client.getCurrentConversation();
+            const currentPath = await client.getCurrentBranchPath();
+
+            return this.formatResponse(cachedResponse, conversation.id, currentPath, 'exact');
+          }
+        }
+      }
+
+      // If request ends with user message, find the assistant response that follows
       const lastUserIndex = request.messages.length - 1;
 
       // In the browser, messages alternate user/assistant
@@ -157,12 +180,12 @@ export class ChatGPTOpenAIAPI {
       }
     }
 
-    // No cached response - send the last message
+    // No cached response - need to send the last message
     const lastMessage = request.messages[request.messages.length - 1];
 
     if (lastMessage.role !== 'user') {
       throw this.createError(
-        'Last message must be from user',
+        'Last message must be from user when requesting new response',
         'invalid_request_error'
       );
     }
@@ -171,6 +194,9 @@ export class ChatGPTOpenAIAPI {
 
     // Send message
     const response = await client.sendMessage(lastMessage.content);
+
+    // Sync state to disk so next request sees updated conversation
+    await client.syncStateFromDOM();
 
     // Get updated conversation info
     const conversation = client.getCurrentConversation();
@@ -210,6 +236,8 @@ export class ChatGPTOpenAIAPI {
     for (const msg of newMessages) {
       if (msg.role === 'user') {
         lastResponse = await client.sendMessage(msg.content);
+        // Sync after each message to keep state current
+        await client.syncStateFromDOM();
       } else if (msg.role === 'assistant') {
         // Skip assistant messages in input (we can't control ChatGPT's responses)
         console.log(`   ⏭️  Skipping assistant message in input`);
@@ -278,6 +306,9 @@ export class ChatGPTOpenAIAPI {
     // Wait for response to complete
     await client.getPage().waitForTimeout(2000);
 
+    // Sync state after creating branch
+    await client.syncStateFromDOM();
+
     // Send any remaining messages after divergence point
     const remainingMessages = request.messages.slice(divergencePoint + 1);
     let lastResponse = '';
@@ -285,6 +316,8 @@ export class ChatGPTOpenAIAPI {
     for (const msg of remainingMessages) {
       if (msg.role === 'user') {
         lastResponse = await client.sendMessage(msg.content);
+        // Sync after each message
+        await client.syncStateFromDOM();
       }
     }
 
@@ -324,6 +357,8 @@ export class ChatGPTOpenAIAPI {
     for (const msg of request.messages) {
       if (msg.role === 'user') {
         lastResponse = await client.sendMessage(msg.content);
+        // Sync after each message
+        await client.syncStateFromDOM();
       } else if (msg.role === 'system') {
         // System messages not supported in UI - log warning
         console.log(`   ⚠️  System message ignored (not supported in ChatGPT UI)`);

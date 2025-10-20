@@ -669,6 +669,7 @@ class ChatGPTAutomationClient {
     console.log('🔄 Syncing state from DOM...');
 
     const { getAllMessages, getBranchInfo, getMessageText } = await import('./chatgpt-message-interactions');
+    const { v4: uuidv4 } = await import('uuid');
     const messages = await getAllMessages(this.page);
 
     for (const msg of messages) {
@@ -676,22 +677,35 @@ class ChatGPTAutomationClient {
       const text = await getMessageText(this.page, msg.messageId);
 
       // Check if this message/branch already exists in state
+      // NOTE: We check by position + branchIndex ONLY, not messageId
+      // ChatGPT's DOM uses the same messageId for all branches at a position
       const existingBranches = this.stateManager.getBranchesAtPosition(msg.index);
-      const branchExists = existingBranches.some(
-        b => b.branchIndex === branchInfo.current && b.messageId === msg.messageId
+      const existingBranch = existingBranches.find(
+        b => b.branchIndex === branchInfo.current
       );
 
-      if (!branchExists) {
-        // New branch discovered - add it
+      if (!existingBranch) {
+        // New branch discovered - generate unique synthetic messageId
+        // Format: {base-messageId}-b{branchIndex} or just use UUID
+        const syntheticMessageId = branchInfo.current === 1
+          ? msg.messageId  // Keep original messageId for first branch
+          : `${msg.messageId}-b${branchInfo.current}`;  // Synthetic ID for other branches
+
         await this.stateManager.recordMessage(
           msg.index,
           msg.role,
-          msg.messageId,
+          syntheticMessageId,
           text,
           branchInfo.current,
           'response', // Unknown how it was created
           msg.turnId
         );
+      } else {
+        // Branch exists - check if text changed (someone edited manually in browser)
+        if (existingBranch.text !== text) {
+          console.log(`⚠️  Text changed for position ${msg.index}, branch ${branchInfo.current}`);
+          console.log(`     This may indicate manual editing in browser - state NOT auto-updated`);
+        }
       }
     }
 

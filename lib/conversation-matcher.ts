@@ -101,18 +101,45 @@ export class ConversationMatcher {
     const branchPaths = this.generateBranchPaths(conversation.tree);
 
     let bestMatch: ConversationMatch | null = null;
+    let exactMatches: ConversationMatch[] = [];
 
+    // Test ALL branch paths, don't stop on first match
     for (const branchPath of branchPaths) {
       const match = this.matchBranchPath(messages, conversation, branchPath);
 
-      if (match && (!bestMatch || match.confidence > bestMatch.confidence)) {
-        bestMatch = match;
+      if (!match) continue;
+
+      // Collect exact matches for further comparison
+      if (match.matchType === 'exact') {
+        exactMatches.push(match);
       }
 
-      // Stop on exact match
-      if (match?.matchType === 'exact') {
-        break;
+      // Track best match overall (highest confidence)
+      if (!bestMatch || match.confidence > bestMatch.confidence) {
+        bestMatch = match;
       }
+    }
+
+    // If we have multiple exact matches, pick the best one
+    if (exactMatches.length > 1) {
+      // Prefer exact matches with lower branch indices (more "default" path)
+      // Branch paths like [1,1,1] are preferred over [2,1,1]
+      exactMatches.sort((a, b) => {
+        const pathA = a.branchPath;
+        const pathB = b.branchPath;
+
+        // Compare branch indices position by position
+        for (let i = 0; i < Math.min(pathA.length, pathB.length); i++) {
+          if (pathA[i] !== pathB[i]) {
+            return pathA[i] - pathB[i]; // Lower index wins
+          }
+        }
+
+        // If all positions are equal, prefer shorter path
+        return pathA.length - pathB.length;
+      });
+
+      bestMatch = exactMatches[0];
     }
 
     return bestMatch;
@@ -151,59 +178,65 @@ export class ConversationMatcher {
     let matchedCount = 0;
     let divergencePoint: number | undefined;
 
-    for (let i = 0; i < messages.length && i < treeMessages.length; i++) {
+    // Only compare up to the shorter length
+    const compareLength = Math.min(messages.length, treeMessages.length);
+
+    for (let i = 0; i < compareLength; i++) {
       const apiMsg = messages[i];
       const treeMsg = treeMessages[i];
 
-      // Exact match only
+      // Exact match only (role and content must match)
       if (apiMsg.role === treeMsg.role && apiMsg.content.trim() === treeMsg.content.trim()) {
         matchedCount++;
       } else {
-        // Divergence detected
+        // Divergence detected: messages differ at this position
         divergencePoint = i;
         break;
       }
     }
 
-    // Determine match type
+    // Determine match type based on what we found
+
+    // No match at all
     if (matchedCount === 0) {
-      return null; // No match at all
+      return null;
     }
 
-    if (matchedCount === messages.length && matchedCount === treeMessages.length) {
-      // Exact match: all messages match perfectly
-      return {
-        conversationId,
-        branchPath,
-        matchType: 'exact',
-        confidence: 1.0
-      };
+    // All compared messages matched (no divergence detected)
+    if (divergencePoint === undefined) {
+      // Case 1: Request and tree have same length - perfect exact match
+      if (messages.length === treeMessages.length) {
+        return {
+          conversationId,
+          branchPath,
+          matchType: 'exact',
+          confidence: 1.0
+        };
+      }
+
+      // Case 2: Request is shorter than tree - user wants partial conversation (exact match)
+      if (messages.length < treeMessages.length) {
+        return {
+          conversationId,
+          branchPath,
+          matchType: 'exact',
+          confidence: 1.0
+        };
+      }
+
+      // Case 3: Request is longer than tree - user wants to continue (prefix match)
+      if (messages.length > treeMessages.length) {
+        return {
+          conversationId,
+          branchPath,
+          matchType: 'prefix',
+          confidence: matchedCount / messages.length
+        };
+      }
     }
 
-    if (matchedCount === messages.length && messages.length < treeMessages.length) {
-      // Request matches completely but tree has more messages
-      // This is "exact" - user is asking for existing conversation without full history
-      // We should NOT send the message again
-      return {
-        conversationId,
-        branchPath,
-        matchType: 'exact',
-        confidence: 1.0
-      };
-    }
-
-    if (matchedCount === treeMessages.length && messages.length > treeMessages.length) {
-      // Prefix match: tree is a prefix of the request
-      return {
-        conversationId,
-        branchPath,
-        matchType: 'prefix',
-        confidence: matchedCount / messages.length
-      };
-    }
-
+    // Divergence detected (messages differ at divergencePoint)
     if (divergencePoint !== undefined) {
-      // Diverged: matches up to a point, then diverges
       return {
         conversationId,
         branchPath,
@@ -226,8 +259,10 @@ export class ConversationMatcher {
       return [[]];
     }
 
-    // Get branch counts for each position
-    const branchCounts = tree.map(node => node.branches.length);
+    // Get actual branch indices for each position (not just counts)
+    const branchIndices = tree.map(node =>
+      node.branches.map(b => b.branchIndex).sort((a, b) => a - b)
+    );
 
     // Generate all combinations
     const paths: number[][] = [];
@@ -238,8 +273,8 @@ export class ConversationMatcher {
         return;
       }
 
-      const branchCount = branchCounts[position];
-      for (let branchIdx = 1; branchIdx <= branchCount; branchIdx++) {
+      const availableIndices = branchIndices[position];
+      for (const branchIdx of availableIndices) {
         currentPath.push(branchIdx);
         generate(currentPath, position + 1);
         currentPath.pop();
