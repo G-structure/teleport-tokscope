@@ -169,8 +169,11 @@ export abstract class BaseClient extends EventEmitter<BaseClientEvents> {
     data: { id: number; x: number; y: number; pressure: number }
   ): void
   public sendData(event: string, data: any): void {
+    console.log('[BaseClient] sendData called:', event, data, 'connected:', this.connected)
+
     if (!this.connected) {
       this.emit('warn', 'attempting to send data while disconnected')
+      console.error('[BaseClient] Not connected! socketOpen:', this.socketOpen, 'peerConnected:', this.peerConnected)
       return
     }
 
@@ -266,7 +269,9 @@ export abstract class BaseClient extends EventEmitter<BaseClientEvents> {
     }
 
     // @ts-ignore - buffer is always defined if we reach here
+    console.log('[BaseClient] Sending buffer via data channel, size:', buffer.byteLength)
     this._channel!.send(buffer)
+    console.log('[BaseClient] Buffer sent successfully')
   }
 
   /**

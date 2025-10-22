@@ -1,1500 +1,1236 @@
-# Chrome DevTools Protocol (CDP) with SolidJS - Teleport TokScope
+# CDP SolidJS Adapters
+
+**SolidJS Integration for CDP Core Library**
+
+**Last Updated:** 2025-10-21
+**Implementation Location:** `neko-portal-cdp/src/solidjs/`
+
+---
 
 ## Overview
 
-This document explains how to integrate **Chrome DevTools Protocol (CDP)** with **SolidJS** for programmatic browser automation while maintaining visual debugging through the Neko WebRTC viewer. All code examples use SolidJS patterns including signals, effects, and reactive primitives.
+The CDP SolidJS Adapters provide reactive wrappers around the framework-agnostic CDP Core Library. They integrate CDP automation capabilities seamlessly into SolidJS applications with full reactivity, automatic cleanup, and type safety.
 
-## Architecture
-
-### Three-Layer Browser Control System
+### Architecture
 
 ```
-┌─────────────────────────────────────────────────┐
-│  SolidJS UI Layer (Puppetshow)                  │
-│  - NekoPlayer component                         │
-│  - CDP automation hooks                         │
-│  - Reactive browser state                       │
-│  - Real-time network monitoring                 │
-└──────────────┬──────────────────────────────────┘
-               │
-               │ CDP over HTTP
-               │ http://localhost:9223
-               ▼
-┌─────────────────────────────────────────────────┐
-│  Neko Container (dev-browser)                   │
-│  ┌───────────────────────────────────────────┐  │
-│  │ socat Proxy (debug-proxy)                 │  │
-│  │ Port 9223 → 127.0.0.1:9222                │  │
-│  └─────────────┬─────────────────────────────┘  │
-│                │                                │
-│                ▼                                │
-│  ┌───────────────────────────────────────────┐  │
-│  │ Chromium Browser                          │  │
-│  │ --remote-debugging-port=9222              │  │
-│  │ --remote-debugging-address=127.0.0.1      │  │
-│  └─────────────┬─────────────────────────────┘  │
-│                │                                │
-│                │ GStreamer                      │
-│                ▼                                │
-│  ┌───────────────────────────────────────────┐  │
-│  │ WebRTC Server (Neko)                      │  │
-│  │ Port 8080                                 │  │
-│  └───────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────┘
-               │
-               │ WebRTC (H.264 video stream)
-               ▼
-┌─────────────────────────────────────────────────┐
-│  Visual Debug Layer                             │
-│  http://localhost:8080                          │
-│  (Watch automation in real-time)                │
-└─────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────┐
+│            SolidJS Application Layer                   │
+│  (Components, createEffect, onMount, onCleanup)        │
+└────────────────────────────────────────────────────────┘
+                        ↓
+┌────────────────────────────────────────────────────────┐
+│           SolidJS Adapters (this package)              │
+│  • Hooks: useBrowserSession, useCDP, etc.              │
+│  • Components: BrowserController, NetworkMonitor, etc. │
+└────────────────────────────────────────────────────────┘
+                        ↓
+┌────────────────────────────────────────────────────────┐
+│              CDP Core Library                          │
+│  • BrowserSession                                      │
+│  • CDPSessionPool                                      │
+│  • NetworkInterceptor                                  │
+│  • PageAnalyzer                                        │
+│  • ActionGraph                                         │
+│  • All framework-agnostic modules                     │
+└────────────────────────────────────────────────────────┘
 ```
 
-## Why CDP + Neko + SolidJS?
+### Design Principles
 
-**The Triple Threat**:
-
-1. **CDP (Playwright)** - Programmatic Control
-   - Navigate pages
-   - Click elements
-   - Extract data
-   - Intercept network requests
-   - Manage cookies/sessions
-
-2. **WebRTC (Neko)** - Visual Debugging
-   - Watch what automation is doing
-   - Debug authentication flows
-   - See exactly what the browser sees
-   - Real-time visual feedback
-
-3. **SolidJS** - Reactive UI
-   - Fine-grained reactivity for browser state
-   - Zero virtual DOM overhead
-   - Real-time network monitoring
-   - Interactive automation controls
-
-**Example Workflow**:
-```bash
-# 1. Start browser container
-docker compose up -d
-
-# 2. Open Puppetshow dashboard
-npm run dev
-open http://localhost:3000
-
-# 3. Watch automation in embedded Neko viewer
-# 4. Control browser via SolidJS UI
-# 5. See network requests in real-time
-# 6. All state updates instantly via signals
-```
+1. **Reactive by Default** - All state exposed as SolidJS signals/accessors
+2. **Automatic Cleanup** - Uses `onCleanup` to prevent memory leaks
+3. **Event-Driven** - Core events mapped to reactive state updates
+4. **Type-Safe** - Full TypeScript coverage with exported types
+5. **Composable** - Hooks and components work together or independently
 
 ---
 
-## Port Configuration
+## Table of Contents
 
-### Port Overview
-
-| Port | Internal/External | Service | Purpose | Access |
-|------|------------------|---------|---------|--------|
-| 9222 | Internal only | Chromium CDP | Chrome's native debugging port | 127.0.0.1 only |
-| 9223 | External | socat proxy | CDP access from host | 0.0.0.0 |
-| 8080 | External | Neko WebRTC | Visual browser viewer | 0.0.0.0 |
-| 56000 | External | WebRTC TCP | WebRTC data channel | 0.0.0.0 |
-| 3000 | External | Puppetshow UI | SolidJS dashboard | localhost |
-
-### Port Mapping (docker-compose.yml)
-
-```yaml
-services:
-  dev-browser:
-    ports:
-      - "8080:8080"    # Neko WebRTC viewer
-      - "9223:9223"    # CDP (via socat proxy)
-      - "56000:56000/tcp"  # WebRTC TCP mux
-```
+1. [Installation & Setup](#installation--setup)
+2. [Hooks](#hooks)
+   - [useBrowserSession](#usebrowsersession)
+   - [useCDP](#usecd)
+   - [useNetworkInterception](#usenetworkinterception)
+   - [usePageAnalyzer](#usepageanalyzer)
+3. [Components](#components)
+   - [BrowserController](#browsercontroller)
+   - [NetworkMonitor](#networkmonitor)
+   - [PageAnalyzerPanel](#pageanalyzerpanel)
+4. [Complete Examples](#complete-examples)
+5. [Best Practices](#best-practices)
 
 ---
 
-## The socat Bridge
+## Installation & Setup
 
-### Why We Need socat
-
-**Problem**: Chromium's CDP doesn't reliably accept external connections, even when configured with `--remote-debugging-address=0.0.0.0`.
-
-**Solution**: Use `socat` TCP proxy to bridge external connections to Chromium's localhost-only CDP port.
-
-### Configuration
-
-**Location**: `tokscope-dev/chromium.conf` (lines 14-21)
-
-```ini
-# DevTools proxy - forwards external connections to Chrome's internal port
-[program:debug-proxy]
-command=/usr/bin/socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222
-autorestart=true
-priority=900
-user=neko
-stdout_logfile=/dev/stdout
-stdout_logfile_maxbytes=0
-redirect_stderr=true
-```
-
-**What it does**:
-- Listens on `0.0.0.0:9223` (accessible from host)
-- Forwards all traffic to `127.0.0.1:9222` (Chromium's CDP)
-- `fork` - Creates new process for each connection
-- `reuseaddr` - Allows immediate restart without "address already in use" errors
-- Managed by `supervisord` - Auto-restarts if crashes
-
-### Connection Flow
-
-```
-SolidJS App                     Container
-───────────                     ─────────
-Playwright Hook
-    │
-    │ HTTP/WebSocket
-    │ http://localhost:9223
-    ▼
-┌─────────────┐
-│ socat       │ 0.0.0.0:9223
-│ TCP Proxy   │
-└──────┬──────┘
-       │
-       │ TCP Forward
-       ▼
-┌─────────────┐
-│ Chromium    │ 127.0.0.1:9222
-│ CDP         │
-└─────────────┘
-```
-
----
-
-## Chromium CDP Configuration
-
-### Command Line Flags
-
-**Location**: `tokscope-dev/chromium.conf` (line 4)
+### Installation
 
 ```bash
-/usr/bin/chromium \
-  --remote-debugging-port=9222 \
-  --remote-debugging-address=127.0.0.1 \
-  --window-position=0,0 \
-  --display=:99 \
-  --no-first-run \
-  --start-maximized \
-  --bwsi \
-  --disable-gpu \
-  --disable-dev-shm-usage \
-  --no-sandbox \
-  --disable-setuid-sandbox \
-  --explicitly-allowed-ports=8020 \
-  --disable-features=InsecureDownloadWarnings \
-  $CHROMIUM_PROXY_ARG
+npm install @teleport/neko-portal-cdp
+# or
+yarn add @teleport/neko-portal-cdp
 ```
 
-### Key CDP Flags
+### Basic Usage
 
-| Flag | Value | Purpose |
-|------|-------|---------|
-| `--remote-debugging-port` | 9222 | Enable CDP on port 9222 |
-| `--remote-debugging-address` | 127.0.0.1 | Bind only to localhost (security) |
+```tsx
+import { BrowserController, NetworkMonitor } from '@teleport/neko-portal-cdp/solidjs'
 
----
-
-## CDP Protocol Details
-
-### What is CDP?
-
-**Chrome DevTools Protocol** is a WebSocket-based protocol that allows tools to:
-- Instrument Chromium-based browsers
-- Inspect pages
-- Debug JavaScript
-- Control browser behavior
-- Intercept network traffic
-
-**Protocol Characteristics**:
-- **Transport**: WebSocket (ws://) or HTTP (http://)
-- **Format**: JSON-RPC 2.0
-- **Domains**: Page, Network, Runtime, DOM, etc.
-- **Events**: Browser pushes events to client
-- **Commands**: Client sends commands to browser
-
-### CDP Endpoints
-
-**Version Info**:
-```bash
-curl http://localhost:9223/json/version
-```
-
-**Response**:
-```json
-{
-  "Browser": "Chrome/139.0.7258.154",
-  "Protocol-Version": "1.3",
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) ...",
-  "V8-Version": "13.9.205.21",
-  "WebKit-Version": "537.36 (...)",
-  "webSocketDebuggerUrl": "ws://localhost:9223/devtools/browser/..."
+export function App() {
+  return (
+    <div>
+      <BrowserController
+        options={{
+          cdpUrl: 'http://localhost:9223',
+          networkFilters: [{ urlPattern: /api\//, bodyParser: 'json' }]
+        }}
+      />
+      {/* More components */}
+    </div>
+  )
 }
 ```
 
-**List Targets** (pages, tabs):
-```bash
-curl http://localhost:9223/json/list
+---
+
+## Hooks
+
+### useBrowserSession
+
+**Purpose:** High-level reactive hook for browser automation with all CDP core modules integrated.
+
+**Location:** `neko-portal-cdp/src/solidjs/hooks/useBrowserSession.ts`
+
+#### Interface
+
+```typescript
+export interface UseBrowserSessionReturn {
+  // Reactive State
+  connected: Accessor<boolean>
+  page: Accessor<Page | null>
+  error: Accessor<string | null>
+  loading: Accessor<boolean>
+  currentUrl: Accessor<string>
+  interceptedData: Accessor<any[]>
+  pageStructure: Accessor<PageStructure | null>
+  hoveredElement: Accessor<ElementMetadata | null>
+
+  // Actions
+  connect: () => Promise<void>
+  disconnect: () => Promise<void>
+  goto: (url: string) => Promise<void>
+  analyzePage: (options?: { plugins?: string[]; fresh?: boolean }) => Promise<PageStructure>
+  saveSession: (filename?: string) => Promise<string>
+  loadSession: (filename: string) => Promise<void>
+  enableHoverTracking: () => Promise<void>
+  disableHoverTracking: () => Promise<void>
+  getElementAt: (x: number, y: number) => Promise<ElementMetadata | null>
+  clearInterceptedData: () => void
+
+  // Core Instance
+  session: BrowserSession
+}
 ```
 
-**Response**:
-```json
-[
-  {
-    "description": "",
-    "devtoolsFrontendUrl": "/devtools/inspector.html?ws=localhost:9223/devtools/page/...",
-    "id": "4A3C6194-7451-43D0-8B0A-27AD02C51215",
-    "title": "ChatGPT",
-    "type": "page",
-    "url": "https://chatgpt.com/",
-    "webSocketDebuggerUrl": "ws://localhost:9223/devtools/page/..."
+#### Features
+
+1. **Auto-Initialization** - Connects to CDP and initializes all modules
+2. **Network Interception** - Reactive `interceptedData` updates automatically
+3. **Page Analysis** - Reactive `pageStructure` with semantic analysis
+4. **Hover Tracking** - Reactive `hoveredElement` for UI highlighting
+5. **URL Tracking** - Reactive `currentUrl` updates on navigation
+6. **Session Management** - Save/load authenticated sessions
+7. **Automatic Cleanup** - Disconnects on component unmount
+
+#### Usage Example
+
+```tsx
+import { Component, createEffect, Show } from 'solid-js'
+import { useBrowserSession } from '@teleport/neko-portal-cdp/solidjs'
+
+export const MyAutomation: Component = () => {
+  const session = useBrowserSession({
+    cdpUrl: 'http://localhost:9223',
+    autoLoad: true,
+    networkFilters: [
+      { urlPattern: /\/api\/recommend/, bodyParser: 'json' }
+    ],
+    enablePlugins: true,
+  })
+
+  // Auto-connect on mount
+  createEffect(() => {
+    session.connect()
+  })
+
+  // React to connection state
+  createEffect(() => {
+    if (session.connected()) {
+      console.log('Connected to page:', session.currentUrl())
+    }
+  })
+
+  // React to intercepted data
+  createEffect(() => {
+    const data = session.interceptedData()
+    if (data.length > 0) {
+      console.log(`Captured ${data.length} API responses`)
+    }
+  })
+
+  const handleNavigate = async () => {
+    await session.goto('https://example.com')
+
+    // Analyze page
+    const structure = await session.analyzePage()
+    console.log('Page type:', structure.semantic.pageType)
   }
-]
-```
-
-**New Tab**:
-```bash
-curl http://localhost:9223/json/new?https://example.com
-```
-
-**Close Tab**:
-```bash
-curl http://localhost:9223/json/close/PAGE_ID
-```
-
-### WebSocket Connection with SolidJS
-
-**Direct WebSocket with Signals**:
-
-```tsx
-import { createSignal, createEffect, onCleanup } from 'solid-js';
-
-export const useCDPWebSocket = () => {
-  const [connected, setConnected] = createSignal(false);
-  const [messages, setMessages] = createSignal<any[]>([]);
-  let ws: WebSocket | undefined;
-
-  const connect = async () => {
-    // Get WebSocket URL
-    const response = await fetch('http://localhost:9223/json/version');
-    const { webSocketDebuggerUrl } = await response.json();
-
-    // Connect
-    ws = new WebSocket(webSocketDebuggerUrl);
-
-    ws.onopen = () => {
-      setConnected(true);
-      // Send command
-      ws?.send(JSON.stringify({
-        id: 1,
-        method: 'Page.navigate',
-        params: { url: 'https://example.com' }
-      }));
-    };
-
-    ws.onmessage = (event) => {
-      const message = JSON.parse(event.data);
-      setMessages(prev => [...prev, message]);
-      console.log('Received:', message);
-    };
-
-    ws.onclose = () => {
-      setConnected(false);
-    };
-
-    ws.onerror = (error) => {
-      console.error('WebSocket error:', error);
-      setConnected(false);
-    };
-  };
-
-  onCleanup(() => {
-    ws?.close();
-  });
-
-  return {
-    connected,
-    messages,
-    connect,
-  };
-};
-```
-
-**Usage in Component**:
-
-```tsx
-import { Component } from 'solid-js';
-import { useCDPWebSocket } from './hooks/useCDPWebSocket';
-
-export const CDPMonitor: Component = () => {
-  const { connected, messages, connect } = useCDPWebSocket();
 
   return (
     <div>
-      <button onClick={connect} disabled={connected()}>
-        {connected() ? 'Connected' : 'Connect to CDP'}
-      </button>
+      <Show when={session.connected()} fallback={<div>Connecting...</div>}>
+        <button onClick={handleNavigate}>Navigate to Example</button>
 
-      <div>
-        <For each={messages()}>
-          {(msg, i) => (
-            <div>
-              <strong>Message {i() + 1}:</strong>
-              <pre>{JSON.stringify(msg, null, 2)}</pre>
-            </div>
-          )}
-        </For>
-      </div>
+        <div>Current URL: {session.currentUrl()}</div>
+        <div>Intercepted: {session.interceptedData().length} items</div>
+
+        <Show when={session.error()}>
+          <div style={{ color: 'red' }}>Error: {session.error()}</div>
+        </Show>
+      </Show>
     </div>
-  );
-};
+  )
+}
+```
+
+#### Event Forwarding
+
+The hook automatically subscribes to BrowserSession events and updates reactive state:
+
+```tsx
+// Events automatically handled:
+session.on('connected', () => setConnected(true))
+session.on('disconnected', () => setConnected(false))
+session.on('error', ({ error }) => setError(error.message))
+session.on('network:data', () => setInterceptedData(session.getInterceptedData()))
+session.on('element:hover', ({ element }) => setHoveredElement(element))
+session.on('page:analyzed', ({ structure }) => setPageStructure(structure))
 ```
 
 ---
 
-## SolidJS CDP Integration Patterns
+### useCDP
 
-### Pattern 1: CDP Hook with Playwright
+**Purpose:** Low-level reactive hook for basic CDP connectivity. Use this for simple cases; use `useBrowserSession` for full automation features.
 
-**Create a reactive CDP connection hook**:
+**Location:** `neko-portal-cdp/src/solidjs/hooks/useCDP.ts`
 
-```tsx
-// hooks/useCDP.ts
-import { createSignal, createEffect, onMount, onCleanup } from 'solid-js';
-import { chromium, Browser, Page } from 'playwright';
+#### Interface
 
+```typescript
 export interface CDPOptions {
-  cdpUrl?: string;
-  timeout?: number;
-  autoConnect?: boolean;
+  cdpUrl?: string          // Default: http://localhost:9223
+  timeout?: number          // Default: 10000ms
+  autoConnect?: boolean     // Default: false
 }
 
-export const useCDP = (options: CDPOptions = {}) => {
-  const [browser, setBrowser] = createSignal<Browser | null>(null);
-  const [page, setPage] = createSignal<Page | null>(null);
-  const [connected, setConnected] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-
-  const cdpUrl = options.cdpUrl || 'http://localhost:9223';
-  const timeout = options.timeout || 10000;
-
-  const connect = async () => {
-    try {
-      setError(null);
-      console.log(`Connecting to CDP: ${cdpUrl}...`);
-
-      // Connect to browser
-      const browserInstance = await chromium.connectOverCDP(cdpUrl, { timeout });
-      setBrowser(browserInstance);
-
-      // Get existing context (don't create new one)
-      const contexts = browserInstance.contexts();
-      const context = contexts[0] || await browserInstance.newContext();
-
-      // Get existing page (don't create new tab)
-      const pages = context.pages();
-      const pageInstance = pages[0] || await context.newPage();
-
-      // Configure timeouts
-      pageInstance.setDefaultTimeout(30000);
-      pageInstance.setDefaultNavigationTimeout(30000);
-
-      setPage(pageInstance);
-      setConnected(true);
-      console.log('✅ Connected to CDP');
-    } catch (err: any) {
-      console.error('CDP connection failed:', err);
-      setError(err.message);
-      setConnected(false);
-    }
-  };
-
-  const disconnect = async () => {
-    const browserInstance = browser();
-    if (browserInstance) {
-      await browserInstance.close();
-      setBrowser(null);
-      setPage(null);
-      setConnected(false);
-    }
-  };
-
-  // Auto-connect if requested
-  if (options.autoConnect) {
-    onMount(() => {
-      connect();
-    });
-  }
-
-  // Cleanup on unmount
-  onCleanup(() => {
-    disconnect();
-  });
-
-  return {
-    browser,
-    page,
-    connected,
-    error,
-    connect,
-    disconnect,
-  };
-};
+export interface UseCDPReturn {
+  browser: Accessor<Browser | null>
+  page: Accessor<Page | null>
+  connected: Accessor<boolean>
+  error: Accessor<string | null>
+  connect: () => Promise<void>
+  disconnect: () => Promise<void>
+}
 ```
 
-**Usage in Component**:
+#### Features
+
+1. **Simple CDP Connection** - Single session from CDPSessionPool
+2. **Auto-Connect** - Optional auto-connect on mount
+3. **Reactive State** - Browser, page, and connection status as signals
+4. **Automatic Cleanup** - Destroys session pool on unmount
+
+#### Usage Example
 
 ```tsx
-import { Component, Show } from 'solid-js';
-import { useCDP } from './hooks/useCDP';
+import { Component, Show, createEffect } from 'solid-js'
+import { useCDP } from '@teleport/neko-portal-cdp/solidjs'
 
-export const BrowserController: Component = () => {
-  const { page, connected, error, connect, disconnect } = useCDP();
+export const SimpleCDP: Component = () => {
+  const { browser, page, connected, error, connect, disconnect } = useCDP({
+    cdpUrl: 'http://localhost:9223',
+    autoConnect: true,
+  })
 
-  const navigateTo = async (url: string) => {
-    const pageInstance = page();
+  createEffect(() => {
+    const pageInstance = page()
     if (pageInstance) {
-      await pageInstance.goto(url);
+      console.log('Connected to:', pageInstance.url())
     }
-  };
+  })
 
   return (
     <div>
       <Show when={!connected()}>
-        <button onClick={connect}>Connect to Browser</button>
+        <button onClick={connect}>Connect</button>
       </Show>
 
       <Show when={connected()}>
         <button onClick={disconnect}>Disconnect</button>
-        <button onClick={() => navigateTo('https://example.com')}>
-          Go to Example.com
-        </button>
+        <div>Page URL: {page()?.url()}</div>
       </Show>
 
       <Show when={error()}>
-        <div class="error">Error: {error()}</div>
+        <div style={{ color: 'red' }}>Error: {error()}</div>
       </Show>
     </div>
-  );
-};
+  )
+}
 ```
 
-### Pattern 2: Network Interception with Reactive State
+---
 
-**Hook for network monitoring**:
+### useNetworkInterception
+
+**Purpose:** Reactive hook for network request/response capture.
+
+**Location:** `neko-portal-cdp/src/solidjs/hooks/useNetworkInterception.ts`
+
+#### Interface
+
+```typescript
+export interface UseNetworkInterceptionReturn {
+  requests: Accessor<NetworkRequest[]>
+  responses: Accessor<NetworkResponse[]>
+  interceptedData: Accessor<any[]>
+  active: Accessor<boolean>
+  start: () => Promise<void>
+  stop: () => void
+  clearRequests: () => void
+  clearData: () => void
+  clearAll: () => void
+  addFilter: (filter: InterceptFilter) => void
+}
+```
+
+#### Features
+
+1. **Reactive Collections** - Requests, responses, and data as signals
+2. **Auto-Start** - Starts interception when page is available
+3. **Event-Driven Updates** - Updates signals on network events
+4. **Filter Management** - Dynamically add filters
+5. **Automatic Cleanup** - Stops interception on unmount
+
+#### Usage Example
 
 ```tsx
-// hooks/useNetworkInterception.ts
-import { createSignal, createEffect } from 'solid-js';
-import { Page } from 'playwright';
+import { Component, createEffect, For } from 'solid-js'
+import { useCDP, useNetworkInterception } from '@teleport/neko-portal-cdp/solidjs'
 
-export interface NetworkRequest {
-  id: string;
-  url: string;
-  method: string;
-  timestamp: number;
-  response?: any;
-}
+export const NetworkCapture: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
 
-export const useNetworkInterception = (page: () => Page | null) => {
-  const [requests, setRequests] = createSignal<NetworkRequest[]>([]);
-  const [interceptedData, setInterceptedData] = createSignal<any[]>([]);
-
-  createEffect(() => {
-    const pageInstance = page();
-    if (!pageInstance) return;
-
-    console.log('🕸️ Setting up network interception...');
-
-    // Intercept responses
-    const responseHandler = async (response: any) => {
-      const url = response.url();
-      const requestId = Math.random().toString(36);
-
-      // Add to requests list
-      setRequests(prev => [...prev, {
-        id: requestId,
-        url,
-        method: response.request().method(),
-        timestamp: Date.now(),
-      }]);
-
-      // Intercept specific APIs (e.g., TikTok For You)
-      if (url.includes('/api/recommend/item_list/')) {
-        try {
-          const data = await response.json();
-
-          if (data.itemList && Array.isArray(data.itemList)) {
-            console.log(`📱 Captured ${data.itemList.length} videos`);
-
-            const videos = data.itemList.map((item: any) => ({
-              id: item.id,
-              description: item.desc || '',
-              author: item.author?.uniqueId || '',
-              url: `https://www.tiktok.com/@${item.author?.uniqueId}/video/${item.id}`,
-              method: 'browser_interception'
-            }));
-
-            setInterceptedData(prev => [...prev, ...videos]);
-          }
-        } catch (err) {
-          console.error('Failed to parse response:', err);
-        }
-      }
-    };
-
-    pageInstance.on('response', responseHandler);
-
-    // Cleanup
-    return () => {
-      pageInstance.off('response', responseHandler);
-    };
-  });
-
-  const clearRequests = () => setRequests([]);
-  const clearData = () => setInterceptedData([]);
-
-  return {
+  const {
     requests,
     interceptedData,
-    clearRequests,
-    clearData,
-  };
-};
-```
+    active,
+    clearAll,
+  } = useNetworkInterception(page, [
+    { urlPattern: /\/api\//, bodyParser: 'json' },
+    { urlPattern: /\/graphql/, bodyParser: 'json' },
+  ])
 
-**Component with Network Monitor**:
-
-```tsx
-import { Component, For, Show } from 'solid-js';
-import { useCDP } from './hooks/useCDP';
-import { useNetworkInterception } from './hooks/useNetworkInterception';
-
-export const NetworkMonitor: Component = () => {
-  const { page, connected } = useCDP({ autoConnect: true });
-  const { requests, interceptedData, clearRequests } = useNetworkInterception(page);
+  createEffect(() => {
+    const data = interceptedData()
+    if (data.length > 0) {
+      console.log(`Captured ${data.length} API responses`)
+    }
+  })
 
   return (
-    <div class="network-monitor">
-      <h2>Network Monitor</h2>
+    <div>
+      <div>Status: {active() ? 'Active' : 'Inactive'}</div>
+      <div>Requests: {requests().length}</div>
+      <div>Data: {interceptedData().length}</div>
 
-      <Show when={connected()}>
-        <div class="stats">
-          <p>Total Requests: {requests().length}</p>
-          <p>Intercepted Items: {interceptedData().length}</p>
-          <button onClick={clearRequests}>Clear</button>
-        </div>
+      <button onClick={clearAll}>Clear All</button>
 
-        <div class="requests-list">
-          <h3>Recent Requests</h3>
-          <For each={requests().slice(-10)}>
-            {(req) => (
-              <div class="request-item">
-                <span class="method">{req.method}</span>
-                <span class="url">{req.url}</span>
-              </div>
-            )}
-          </For>
-        </div>
-
-        <div class="intercepted-data">
-          <h3>Captured Data</h3>
-          <For each={interceptedData()}>
-            {(item) => (
-              <div class="data-item">
-                <strong>@{item.author}</strong>
-                <p>{item.description}</p>
-                <a href={item.url} target="_blank">View on TikTok →</a>
-              </div>
-            )}
-          </For>
-        </div>
-      </Show>
+      <For each={interceptedData()}>
+        {(data, index) => (
+          <div>
+            <strong>Data #{index() + 1}:</strong>
+            <pre>{JSON.stringify(data, null, 2)}</pre>
+          </div>
+        )}
+      </For>
     </div>
-  );
-};
-```
-
-### Pattern 3: Browser State Store
-
-**Create a global browser state store**:
-
-```tsx
-// stores/browserStore.ts
-import { createStore } from 'solid-js/store';
-import { Browser, Page, BrowserContext } from 'playwright';
-
-export interface BrowserState {
-  browser: Browser | null;
-  context: BrowserContext | null;
-  page: Page | null;
-  connected: boolean;
-  currentUrl: string;
-  loading: boolean;
-  error: string | null;
+  )
 }
-
-export const createBrowserStore = () => {
-  const [state, setState] = createStore<BrowserState>({
-    browser: null,
-    context: null,
-    page: null,
-    connected: false,
-    currentUrl: '',
-    loading: false,
-    error: null,
-  });
-
-  const setBrowser = (browser: Browser | null) => {
-    setState('browser', browser);
-  };
-
-  const setPage = (page: Page | null) => {
-    setState('page', page);
-    if (page) {
-      // Track page URL changes
-      page.on('load', () => {
-        setState('currentUrl', page.url());
-        setState('loading', false);
-      });
-
-      page.on('framenavigated', (frame) => {
-        if (frame === page.mainFrame()) {
-          setState('currentUrl', page.url());
-        }
-      });
-    }
-  };
-
-  const setConnected = (connected: boolean) => {
-    setState('connected', connected);
-  };
-
-  const setLoading = (loading: boolean) => {
-    setState('loading', loading);
-  };
-
-  const setError = (error: string | null) => {
-    setState('error', error);
-  };
-
-  const reset = () => {
-    setState({
-      browser: null,
-      context: null,
-      page: null,
-      connected: false,
-      currentUrl: '',
-      loading: false,
-      error: null,
-    });
-  };
-
-  return {
-    state,
-    setBrowser,
-    setPage,
-    setConnected,
-    setLoading,
-    setError,
-    reset,
-  };
-};
 ```
 
-**Usage with Context**:
+#### Dynamic Filtering
 
 ```tsx
-// contexts/BrowserContext.tsx
-import { createContext, useContext, ParentComponent } from 'solid-js';
-import { createBrowserStore } from '../stores/browserStore';
+const { addFilter } = useNetworkInterception(page)
 
-const BrowserContext = createContext();
+// Add new filter at runtime
+const handleAddFilter = () => {
+  addFilter({
+    urlPattern: /\/videos\//,
+    bodyParser: 'json',
+  })
+}
+```
 
-export const BrowserProvider: ParentComponent = (props) => {
-  const store = createBrowserStore();
+---
 
-  return (
-    <BrowserContext.Provider value={store}>
-      {props.children}
-    </BrowserContext.Provider>
-  );
-};
+### usePageAnalyzer
 
-export const useBrowserStore = () => {
-  const context = useContext(BrowserContext);
-  if (!context) {
-    throw new Error('useBrowserStore must be used within BrowserProvider');
+**Purpose:** Reactive hook for page structure analysis with plugin support.
+
+**Location:** `neko-portal-cdp/src/solidjs/hooks/usePageAnalyzer.ts`
+
+#### Interface
+
+```typescript
+export interface UsePageAnalyzerReturn {
+  structure: Accessor<PageStructure | null>
+  analyzing: Accessor<boolean>
+  error: Accessor<string | null>
+  analyze: (options?: { plugins?: string[]; fresh?: boolean }) => Promise<PageStructure>
+  registerPlugin: (plugin: AnalyzerPlugin) => void
+  unregisterPlugin: (name: string) => boolean
+  clearCache: () => void
+  getPlugins: () => Array<{ name: string; version?: string; dependencies?: string[] }>
+}
+```
+
+#### Features
+
+1. **Reactive Analysis** - Page structure as signal
+2. **Default Plugins** - Automatically registers FormAnalyzerPlugin and SemanticAnalyzerPlugin
+3. **Plugin Management** - Register custom plugins dynamically
+4. **Cache Control** - Manual cache invalidation
+5. **Event Subscription** - Updates signals on analysis events
+6. **Automatic Cleanup** - Destroys analyzer on unmount
+
+#### Usage Example
+
+```tsx
+import { Component, createEffect, Show, For } from 'solid-js'
+import { useCDP, usePageAnalyzer } from '@teleport/neko-portal-cdp/solidjs'
+
+export const PageAnalysis: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
+
+  const {
+    structure,
+    analyzing,
+    analyze,
+    registerPlugin,
+  } = usePageAnalyzer(page, {
+    enableDefaultPlugins: true,
+  })
+
+  const handleAnalyze = async () => {
+    await analyze({ fresh: true })
   }
-  return context;
-};
-```
 
-**Component using store**:
-
-```tsx
-import { Component } from 'solid-js';
-import { useBrowserStore } from './contexts/BrowserContext';
-
-export const BrowserStatus: Component = () => {
-  const { state } = useBrowserStore();
+  createEffect(() => {
+    const pageStructure = structure()
+    if (pageStructure) {
+      console.log('Page type:', pageStructure.semantic.pageType)
+      console.log('Forms:', pageStructure.forms.length)
+    }
+  })
 
   return (
-    <div class="browser-status">
-      <div class={`status-indicator ${state.connected ? 'connected' : 'disconnected'}`} />
-      <span>{state.connected ? 'Connected' : 'Disconnected'}</span>
-
-      <Show when={state.connected}>
-        <div class="current-url">
-          <strong>Current:</strong> {state.currentUrl}
-        </div>
-      </Show>
-
-      <Show when={state.loading}>
-        <div class="loading">Loading...</div>
-      </Show>
-
-      <Show when={state.error}>
-        <div class="error">{state.error}</div>
-      </Show>
-    </div>
-  );
-};
-```
-
-### Pattern 4: CDP Session for Advanced Control
-
-**Hook for CDP Session**:
-
-```tsx
-// hooks/useCDPSession.ts
-import { createSignal, createEffect } from 'solid-js';
-import { Page, CDPSession } from 'playwright';
-
-export const useCDPSession = (page: () => Page | null) => {
-  const [session, setSession] = createSignal<CDPSession | null>(null);
-  const [enabled, setEnabled] = createSignal(false);
-
-  const enableNetwork = async () => {
-    const cdpSession = session();
-    if (cdpSession) {
-      await cdpSession.send('Network.enable');
-      setEnabled(true);
-    }
-  };
-
-  const sendCommand = async (method: string, params?: any) => {
-    const cdpSession = session();
-    if (cdpSession) {
-      return await cdpSession.send(method, params);
-    }
-  };
-
-  createEffect(async () => {
-    const pageInstance = page();
-    if (pageInstance) {
-      const browserContext = pageInstance.context();
-      const cdpSession = await browserContext.newCDPSession(pageInstance);
-      setSession(cdpSession);
-    }
-  });
-
-  return {
-    session,
-    enabled,
-    enableNetwork,
-    sendCommand,
-  };
-};
-```
-
-**Advanced CDP Commands**:
-
-```tsx
-import { Component } from 'solid-js';
-import { useCDP } from './hooks/useCDP';
-import { useCDPSession } from './hooks/useCDPSession';
-
-export const AdvancedCDPControl: Component = () => {
-  const { page } = useCDP({ autoConnect: true });
-  const { sendCommand } = useCDPSession(page);
-
-  const enableNetworkTracking = async () => {
-    await sendCommand('Network.enable');
-    console.log('Network tracking enabled');
-  };
-
-  const setDownloadBehavior = async () => {
-    await sendCommand('Browser.setDownloadBehavior', {
-      behavior: 'allow',
-      downloadPath: '/tmp/downloads'
-    });
-  };
-
-  const takeHeapSnapshot = async () => {
-    await sendCommand('HeapProfiler.takeHeapSnapshot');
-  };
-
-  const emulate3G = async () => {
-    await sendCommand('Network.emulateNetworkConditions', {
-      offline: false,
-      downloadThroughput: 750 * 1024 / 8,  // 750kb/s
-      uploadThroughput: 250 * 1024 / 8,    // 250kb/s
-      latency: 100  // 100ms RTT
-    });
-  };
-
-  return (
-    <div class="advanced-controls">
-      <h3>Advanced CDP Controls</h3>
-      <button onClick={enableNetworkTracking}>Enable Network Tracking</button>
-      <button onClick={setDownloadBehavior}>Configure Downloads</button>
-      <button onClick={takeHeapSnapshot}>Take Heap Snapshot</button>
-      <button onClick={emulate3G}>Emulate 3G Network</button>
-    </div>
-  );
-};
-```
-
-### Pattern 5: Performance Profiling
-
-**Profiling Hook**:
-
-```tsx
-// hooks/usePerformanceProfiler.ts
-import { createSignal } from 'solid-js';
-import { useCDPSession } from './useCDPSession';
-
-export const usePerformanceProfiler = (page: () => Page | null) => {
-  const { sendCommand } = useCDPSession(page);
-  const [profiling, setProfiling] = createSignal(false);
-  const [profile, setProfile] = createSignal<any>(null);
-
-  const startProfiling = async () => {
-    await sendCommand('Profiler.enable');
-    await sendCommand('Profiler.start');
-    setProfiling(true);
-  };
-
-  const stopProfiling = async () => {
-    const result = await sendCommand('Profiler.stop');
-    setProfiling(false);
-    setProfile(result?.profile);
-    return result?.profile;
-  };
-
-  const saveProfile = () => {
-    const profileData = profile();
-    if (profileData) {
-      const blob = new Blob([JSON.stringify(profileData)], {
-        type: 'application/json'
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'profile.cpuprofile';
-      a.click();
-    }
-  };
-
-  return {
-    profiling,
-    profile,
-    startProfiling,
-    stopProfiling,
-    saveProfile,
-  };
-};
-```
-
-**Profiler Component**:
-
-```tsx
-import { Component } from 'solid-js';
-import { useCDP } from './hooks/useCDP';
-import { usePerformanceProfiler } from './hooks/usePerformanceProfiler';
-
-export const PerformanceProfiler: Component = () => {
-  const { page } = useCDP({ autoConnect: true });
-  const { profiling, profile, startProfiling, stopProfiling, saveProfile } = usePerformanceProfiler(page);
-
-  const runProfiledNavigation = async () => {
-    await startProfiling();
-    await page()?.goto('https://example.com');
-    await stopProfiling();
-  };
-
-  return (
-    <div class="profiler">
-      <h3>Performance Profiler</h3>
-
-      <Show when={!profiling()}>
-        <button onClick={runProfiledNavigation}>
-          Profile Navigation
-        </button>
-      </Show>
-
-      <Show when={profiling()}>
-        <div class="profiling-indicator">
-          Profiling in progress...
-        </div>
-      </Show>
-
-      <Show when={profile()}>
-        <div class="profile-results">
-          <p>Profile captured!</p>
-          <button onClick={saveProfile}>
-            Download Profile
-          </button>
-        </div>
-      </Show>
-    </div>
-  );
-};
-```
-
----
-
-## Security Considerations
-
-### Threat Model
-
-**CDP provides FULL browser control**. An attacker with CDP access can:
-
-1. **Execute arbitrary JavaScript**
-   ```tsx
-   // In a SolidJS component
-   const executeScript = async () => {
-     await page()?.evaluate(() => {
-       // Any code here runs in browser context
-       localStorage.clear();
-       document.cookie = "...";
-     });
-   };
-   ```
-
-2. **Steal credentials**
-   ```tsx
-   const extractCookies = async () => {
-     const context = page()?.context();
-     if (context) {
-       const cookies = await context.cookies();
-       // Cookies exposed in reactive state
-       setCookies(cookies);
-     }
-   };
-   ```
-
-3. **Download/upload files**
-   ```tsx
-   const uploadFile = async (filePath: string) => {
-     await page()?.setInputFiles('input[type=file]', filePath);
-   };
-   ```
-
-4. **Navigate to malicious sites**
-   ```tsx
-   const navigate = async (url: string) => {
-     await page()?.goto(url);
-   };
-   ```
-
-### Defense Layers
-
-**Layer 1: Localhost Binding**
-```bash
---remote-debugging-address=127.0.0.1
-```
-- Chromium only accepts connections from localhost
-- Network cannot reach CDP directly
-
-**Layer 2: Container Isolation**
-```yaml
-# docker-compose.yml
-networks:
-  auth-network:
-    ipam:
-      config:
-        - subnet: 17.100.0.0/24
-```
-- Container runs in isolated Docker network
-- Only exposed ports accessible from host
-
-**Layer 3: Host Firewall**
-```bash
-# Only accept from localhost
-iptables -A INPUT -p tcp --dport 9223 ! -s 127.0.0.1 -j DROP
-```
-- Restrict 9223 to localhost only
-- No external network access
-
-**Layer 4: Authentication** (SolidJS Implementation)
-
-```tsx
-// components/CDPAuthGuard.tsx
-import { Component, Show, createSignal } from 'solid-js';
-
-export const CDPAuthGuard: Component<{ children: any }> = (props) => {
-  const [authenticated, setAuthenticated] = createSignal(false);
-  const [token, setToken] = createSignal('');
-
-  const authenticate = () => {
-    // Verify token
-    if (token() === import.meta.env.VITE_CDP_TOKEN) {
-      setAuthenticated(true);
-    } else {
-      alert('Invalid token');
-    }
-  };
-
-  return (
-    <Show
-      when={authenticated()}
-      fallback={
-        <div class="auth-guard">
-          <h2>CDP Access Authentication</h2>
-          <input
-            type="password"
-            placeholder="Enter CDP token"
-            value={token()}
-            onInput={(e) => setToken(e.currentTarget.value)}
-          />
-          <button onClick={authenticate}>Authenticate</button>
-        </div>
-      }
-    >
-      {props.children}
-    </Show>
-  );
-};
-```
-
-### Best Practices
-
-1. **Never expose CDP to public internet**
-2. **Use SSH tunnel** for remote access:
-   ```bash
-   ssh -L 9223:localhost:9223 user@remote-host
-   ```
-3. **Monitor access logs** in SolidJS:
-   ```tsx
-   const [accessLogs, setAccessLogs] = createSignal<AccessLog[]>([]);
-
-   createEffect(() => {
-     if (connected()) {
-       setAccessLogs(prev => [...prev, {
-         timestamp: Date.now(),
-         action: 'CDP_CONNECT',
-         ip: 'localhost'
-       }]);
-     }
-   });
-   ```
-4. **Use separate browser profile** for sensitive work
-5. **Clear cookies** after automation
-
----
-
-## Development Workflows with SolidJS
-
-### Workflow 1: Visual Debugging Dashboard
-
-**Complete SolidJS Dashboard**:
-
-```tsx
-// App.tsx
-import { Component } from 'solid-js';
-import { BrowserProvider } from './contexts/BrowserContext';
-import { BrowserController } from './components/BrowserController';
-import { NetworkMonitor } from './components/NetworkMonitor';
-import { NekoViewer } from './components/NekoViewer';
-
-export const App: Component = () => {
-  return (
-    <BrowserProvider>
-      <div class="app">
-        <header>
-          <h1>🎭 Puppetshow - CDP Dashboard</h1>
-          <BrowserController />
-        </header>
-
-        <div class="main-content">
-          <div class="left-panel">
-            <NetworkMonitor />
-          </div>
-
-          <div class="right-panel">
-            <NekoViewer url="http://localhost:8080" />
-          </div>
-        </div>
-      </div>
-    </BrowserProvider>
-  );
-};
-```
-
-### Workflow 2: Automated Data Collection
-
-**SolidJS Automation Component**:
-
-```tsx
-import { Component, createSignal } from 'solid-js';
-import { useCDP } from './hooks/useCDP';
-import { useNetworkInterception } from './hooks/useNetworkInterception';
-
-export const AutomatedSampling: Component = () => {
-  const { page, connected } = useCDP({ autoConnect: true });
-  const { interceptedData } = useNetworkInterception(page);
-  const [running, setRunning] = createSignal(false);
-
-  const runSampling = async () => {
-    setRunning(true);
-    const pageInstance = page();
-
-    if (pageInstance) {
-      // Navigate to For You page
-      await pageInstance.goto('https://www.tiktok.com/foryou');
-
-      // Wait for page load
-      await pageInstance.waitForLoadState('networkidle');
-
-      // Scroll to load videos
-      for (let i = 0; i < 10; i++) {
-        await pageInstance.keyboard.press('ArrowDown');
-        await pageInstance.waitForTimeout(1000);
-      }
-    }
-
-    setRunning(false);
-  };
-
-  return (
-    <div class="automated-sampling">
-      <button onClick={runSampling} disabled={!connected() || running()}>
-        {running() ? 'Sampling...' : 'Start Sampling'}
+    <div>
+      <button onClick={handleAnalyze} disabled={analyzing()}>
+        {analyzing() ? 'Analyzing...' : 'Analyze Page'}
       </button>
 
-      <div class="results">
-        <h3>Captured Videos: {interceptedData().length}</h3>
-        <For each={interceptedData()}>
-          {(video) => (
-            <div class="video-item">
-              <p><strong>@{video.author}</strong></p>
-              <p>{video.description}</p>
-            </div>
-          )}
-        </For>
-      </div>
-    </div>
-  );
-};
-```
+      <Show when={structure()}>
+        <div>
+          <h3>Semantic Analysis</h3>
+          <div>Page Type: {structure()!.semantic.pageType}</div>
+          <div>Has Login: {structure()!.semantic.hasLogin ? 'Yes' : 'No'}</div>
+          <div>Primary Action: {structure()!.semantic.primaryAction || 'None'}</div>
 
----
-
-## Troubleshooting with SolidJS
-
-### Connection Refused (Port 9223)
-
-**Diagnostic Component**:
-
-```tsx
-import { Component, createSignal, onMount } from 'solid-js';
-
-export const CDPDiagnostics: Component = () => {
-  const [status, setStatus] = createSignal<string>('Checking...');
-  const [details, setDetails] = createSignal<any>(null);
-
-  const checkCDP = async () => {
-    try {
-      const response = await fetch('http://localhost:9223/json/version');
-      const data = await response.json();
-      setStatus('✅ CDP Available');
-      setDetails(data);
-    } catch (err: any) {
-      setStatus('❌ CDP Unavailable');
-      setDetails({ error: err.message });
-    }
-  };
-
-  onMount(() => {
-    checkCDP();
-  });
-
-  return (
-    <div class="diagnostics">
-      <h3>CDP Diagnostics</h3>
-      <p><strong>Status:</strong> {status()}</p>
-      <button onClick={checkCDP}>Recheck</button>
-
-      <Show when={details()}>
-        <pre>{JSON.stringify(details(), null, 2)}</pre>
-      </Show>
-    </div>
-  );
-};
-```
-
-### WebSocket Timeout
-
-**Timeout Handling Hook**:
-
-```tsx
-// hooks/useCDPWithRetry.ts
-import { createSignal } from 'solid-js';
-import { chromium, Browser } from 'playwright';
-
-export const useCDPWithRetry = (cdpUrl: string, maxRetries = 3) => {
-  const [browser, setBrowser] = createSignal<Browser | null>(null);
-  const [retryCount, setRetryCount] = createSignal(0);
-  const [error, setError] = createSignal<string | null>(null);
-
-  const connectWithRetry = async (timeout = 10000): Promise<void> => {
-    if (retryCount() >= maxRetries) {
-      setError(`Failed after ${maxRetries} retries`);
-      return;
-    }
-
-    try {
-      const browserInstance = await chromium.connectOverCDP(cdpUrl, {
-        timeout: timeout
-      });
-      setBrowser(browserInstance);
-      setRetryCount(0);
-      setError(null);
-    } catch (err: any) {
-      console.error(`Retry ${retryCount() + 1}/${maxRetries}:`, err);
-      setRetryCount(prev => prev + 1);
-
-      if (retryCount() < maxRetries) {
-        // Exponential backoff
-        const delay = Math.min(1000 * Math.pow(2, retryCount()), 10000);
-        await new Promise(resolve => setTimeout(resolve, delay));
-        return connectWithRetry(timeout * 1.5); // Increase timeout
-      } else {
-        setError(err.message);
-      }
-    }
-  };
-
-  return {
-    browser,
-    retryCount,
-    error,
-    connectWithRetry,
-  };
-};
-```
-
----
-
-## Monitoring and Observability
-
-### Health Check Component
-
-```tsx
-import { Component, createSignal, onMount, onCleanup } from 'solid-js';
-
-export const CDPHealthMonitor: Component = () => {
-  const [healthy, setHealthy] = createSignal(false);
-  const [lastCheck, setLastCheck] = createSignal<Date | null>(null);
-  let interval: number;
-
-  const checkHealth = async () => {
-    try {
-      const response = await fetch('http://localhost:9223/json/version');
-      if (response.ok) {
-        setHealthy(true);
-      } else {
-        setHealthy(false);
-      }
-    } catch {
-      setHealthy(false);
-    }
-    setLastCheck(new Date());
-  };
-
-  onMount(() => {
-    checkHealth();
-    interval = setInterval(checkHealth, 5000); // Check every 5s
-  });
-
-  onCleanup(() => {
-    clearInterval(interval);
-  });
-
-  return (
-    <div class={`health-monitor ${healthy() ? 'healthy' : 'unhealthy'}`}>
-      <span class="status-dot" />
-      <span>CDP: {healthy() ? 'OK' : 'FAILED'}</span>
-      <Show when={lastCheck()}>
-        <span class="last-check">
-          Last check: {lastCheck()?.toLocaleTimeString()}
-        </span>
-      </Show>
-    </div>
-  );
-};
-```
-
-### Metrics Collection
-
-```tsx
-import { Component, createSignal, onMount } from 'solid-js';
-import { useCDP } from './hooks/useCDP';
-import { useCDPSession } from './hooks/useCDPSession';
-
-export const MetricsCollector: Component = () => {
-  const { page } = useCDP({ autoConnect: true });
-  const { sendCommand } = useCDPSession(page);
-  const [metrics, setMetrics] = createSignal<any>(null);
-
-  const collectMetrics = async () => {
-    const result = await sendCommand('Performance.getMetrics');
-    setMetrics(result);
-  };
-
-  return (
-    <div class="metrics">
-      <button onClick={collectMetrics}>Collect Metrics</button>
-
-      <Show when={metrics()}>
-        <div class="metrics-display">
-          <h4>Browser Metrics</h4>
-          <For each={metrics()?.metrics || []}>
-            {(metric: any) => (
-              <div class="metric-item">
-                <strong>{metric.name}:</strong> {metric.value}
+          <h3>Forms</h3>
+          <For each={structure()!.forms}>
+            {(form, index) => (
+              <div>
+                <strong>Form #{index() + 1}</strong>
+                <div>Intent: {form.intent}</div>
+                <div>Inputs: {form.inputs.length}</div>
               </div>
             )}
           </For>
         </div>
       </Show>
     </div>
-  );
-};
+  )
+}
+```
+
+#### Custom Plugin Registration
+
+```tsx
+import { AnalyzerPlugin } from '@teleport/neko-portal-cdp'
+
+class CustomPlugin implements AnalyzerPlugin {
+  name = 'custom-analyzer'
+  version = '1.0.0'
+
+  async analyze(page, inspector) {
+    // Custom analysis logic
+    return { customData: 'value' }
+  }
+}
+
+export const AnalysisWithCustomPlugin: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
+  const { registerPlugin, analyze, structure } = usePageAnalyzer(page)
+
+  // Register plugin
+  createEffect(() => {
+    if (page()) {
+      registerPlugin(new CustomPlugin())
+    }
+  })
+
+  // Access custom plugin results
+  createEffect(() => {
+    const customResult = structure()?.custom?.['custom-analyzer']
+    console.log('Custom analysis:', customResult)
+  })
+
+  return <div>...</div>
+}
 ```
 
 ---
 
-## Complete Example: Puppetshow Dashboard
+## Components
 
-**Main Application**:
+### BrowserController
+
+**Purpose:** UI component for CDP connection, navigation, and session management.
+
+**Location:** `neko-portal-cdp/src/solidjs/components/BrowserController.tsx`
+
+#### Interface
+
+```typescript
+export interface BrowserControllerProps {
+  options?: BrowserSessionOptions  // Browser session options
+  class?: string                    // Custom CSS class
+  showSessionControls?: boolean     // Show save/load session buttons (default: true)
+}
+```
+
+#### Features
+
+1. **Connection Controls** - Connect/disconnect buttons with status
+2. **Navigation Bar** - URL input, back/forward/reload buttons
+3. **Current URL Display** - Shows active page URL
+4. **Session Management** - Save/load session buttons
+5. **Error Display** - Shows connection/navigation errors
+6. **Loading Indicator** - Visual feedback during operations
+
+#### Usage Example
 
 ```tsx
-// App.tsx - Complete CDP-enabled SolidJS Dashboard
-import { Component } from 'solid-js';
-import { BrowserProvider } from './contexts/BrowserContext';
-import { BrowserController } from './components/BrowserController';
-import { NetworkMonitor } from './components/NetworkMonitor';
-import { NekoViewer } from './components/NekoViewer';
-import { CDPHealthMonitor } from './components/CDPHealthMonitor';
-import { PerformanceProfiler } from './components/PerformanceProfiler';
-import { AutomatedSampling } from './components/AutomatedSampling';
+import { Component } from 'solid-js'
+import { BrowserController } from '@teleport/neko-portal-cdp/solidjs'
 
 export const App: Component = () => {
   return (
-    <BrowserProvider>
-      <div class="puppetshow-app">
-        <header class="app-header">
-          <h1>🎭 Puppetshow</h1>
-          <p>CDP-Powered Browser Automation with SolidJS</p>
-          <CDPHealthMonitor />
-        </header>
+    <BrowserController
+      options={{
+        cdpUrl: 'http://localhost:9223',
+        autoLoad: true,
+        networkFilters: [
+          { urlPattern: /\/api\//, bodyParser: 'json' }
+        ],
+      }}
+      showSessionControls={true}
+      class="my-custom-class"
+    />
+  )
+}
+```
 
-        <main class="app-main">
-          <aside class="sidebar">
-            <BrowserController />
-            <AutomatedSampling />
-            <PerformanceProfiler />
-          </aside>
+#### Visual Features
 
-          <section class="content">
-            <div class="viewer-container">
-              <h2>Live Browser View (Neko)</h2>
-              <NekoViewer url="http://localhost:8080" />
-            </div>
+- **Connect Button** - Blue, enabled when disconnected
+- **Disconnect Button** - Red, enabled when connected
+- **Save Session Button** - Purple, saves cookies/localStorage
+- **Navigation Controls** - Back (←), Forward (→), Reload (↻)
+- **URL Input** - Press Enter to navigate
+- **Current URL** - Gray box showing active URL
+- **Intercepted Data Counter** - Shows captured network data count
 
-            <div class="network-container">
-              <h2>Network Activity</h2>
-              <NetworkMonitor />
-            </div>
-          </section>
-        </main>
+---
+
+### NetworkMonitor
+
+**Purpose:** UI component for monitoring and displaying captured network requests and data.
+
+**Location:** `neko-portal-cdp/src/solidjs/components/NetworkMonitor.tsx`
+
+#### Interface
+
+```typescript
+export interface NetworkMonitorProps {
+  page: Accessor<Page | null>       // Reactive page instance
+  filter?: InterceptFilter | InterceptFilter[]  // Network filters
+  maxDisplay?: number                // Max requests to show (default: 50)
+  class?: string                     // Custom CSS class
+}
+```
+
+#### Features
+
+1. **Request List** - Shows captured HTTP requests with method badges
+2. **Intercepted Data Display** - Collapsible JSON viewer for API responses
+3. **Statistics** - Request count, data count, active status
+4. **Controls** - Start/stop monitoring, clear all, toggle details
+5. **Auto-Scroll** - Shows most recent items
+6. **Timestamp Display** - Shows request capture time
+
+#### Usage Example
+
+```tsx
+import { Component } from 'solid-js'
+import { useCDP } from '@teleport/neko-portal-cdp/solidjs'
+import { NetworkMonitor } from '@teleport/neko-portal-cdp/solidjs'
+
+export const Monitoring: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
+
+  return (
+    <NetworkMonitor
+      page={page}
+      filter={[
+        { urlPattern: /\/api\//, bodyParser: 'json' },
+        { urlPattern: /\.json$/, bodyParser: 'json' },
+      ]}
+      maxDisplay={50}
+    />
+  )
+}
+```
+
+#### Visual Features
+
+- **Start/Stop Buttons** - Green (start), Orange (stop)
+- **Clear All Button** - Red, clears all captured data
+- **Show/Hide Details** - Toggle visibility of request list
+- **Method Badges** - Color-coded: GET (blue), POST (green), others (orange)
+- **Request List** - Scrollable with timestamp and URL
+- **Data Viewer** - Collapsible `<details>` with JSON formatted data
+
+---
+
+### PageAnalyzerPanel
+
+**Purpose:** UI component for page structure analysis with semantic insights and form detection.
+
+**Location:** `neko-portal-cdp/src/solidjs/components/PageAnalyzerPanel.tsx`
+
+#### Interface
+
+```typescript
+export interface PageAnalyzerPanelProps {
+  page: Accessor<Page | null>       // Reactive page instance
+  enableDefaultPlugins?: boolean     // Enable built-in plugins (default: true)
+  class?: string                     // Custom CSS class
+}
+```
+
+#### Features
+
+1. **Analyze Button** - Triggers fresh page analysis
+2. **Semantic Analysis Display** - Page type, login/search/checkout detection, primary action
+3. **AI Insights** - Intent, confidence, and suggestions
+4. **Forms List** - Detected forms with intent classification
+5. **Data Patterns** - Repeated structures (lists, grids) detection
+6. **Plugin Count** - Shows registered analyzers
+7. **Statistics** - Forms, buttons, links count
+
+#### Usage Example
+
+```tsx
+import { Component } from 'solid-js'
+import { useCDP } from '@teleport/neko-portal-cdp/solidjs'
+import { PageAnalyzerPanel } from '@teleport/neko-portal-cdp/solidjs'
+
+export const Analysis: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
+
+  return (
+    <PageAnalyzerPanel
+      page={page}
+      enableDefaultPlugins={true}
+    />
+  )
+}
+```
+
+#### Visual Features
+
+- **Analyze Button** - Blue, triggers analysis
+- **Show/Hide Details** - Toggle visibility of form/pattern lists
+- **Page Type Badge** - Color-coded badge (login, product, article, etc.)
+- **Semantic Flags** - Checkmarks for login/search/checkout
+- **AI Insights Card** - Green background with intent, confidence, suggestions
+- **Forms List** - Shows intent, input count, submit button text
+- **Data Patterns** - Shows pattern type (list/grid) and item count
+
+---
+
+## Complete Examples
+
+### Example 1: Full Dashboard
+
+```tsx
+import { Component } from 'solid-js'
+import {
+  BrowserController,
+  NetworkMonitor,
+  PageAnalyzerPanel,
+  useCDP,
+} from '@teleport/neko-portal-cdp/solidjs'
+
+export const Dashboard: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
+
+  return (
+    <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', gap: '16px' }}>
+      <div>
+        <BrowserController
+          options={{
+            cdpUrl: 'http://localhost:9223',
+            networkFilters: [
+              { urlPattern: /\/api\//, bodyParser: 'json' }
+            ],
+          }}
+        />
       </div>
-    </BrowserProvider>
-  );
-};
+
+      <div>
+        <NetworkMonitor page={page} maxDisplay={50} />
+      </div>
+
+      <div style={{ 'grid-column': '1 / -1' }}>
+        <PageAnalyzerPanel page={page} />
+      </div>
+    </div>
+  )
+}
+```
+
+### Example 2: Reddit Scraper
+
+```tsx
+import { Component, createSignal, createEffect } from 'solid-js'
+import { useBrowserSession } from '@teleport/neko-portal-cdp/solidjs'
+
+export const RedditScraper: Component = () => {
+  const session = useBrowserSession({
+    cdpUrl: 'http://localhost:9223',
+  })
+
+  const [posts, setPosts] = createSignal<any[]>([])
+
+  const handleScrape = async () => {
+    await session.connect()
+    await session.goto('https://reddit.com/r/typescript')
+
+    // Scroll to load posts
+    const pageInstance = session.page()
+    if (pageInstance) {
+      for (let i = 0; i < 5; i++) {
+        await pageInstance.evaluate(() => window.scrollBy(0, 1000))
+        await pageInstance.waitForTimeout(1500)
+      }
+
+      // Extract posts
+      const extractedPosts = await pageInstance.$$eval('.Post', (elements) => {
+        return elements.map(el => ({
+          title: el.querySelector('h3')?.textContent,
+          author: el.querySelector('[data-testid="post-author"]')?.textContent,
+        }))
+      })
+
+      setPosts(extractedPosts)
+    }
+  }
+
+  return (
+    <div>
+      <button onClick={handleScrape}>Scrape r/typescript</button>
+
+      <div>Scraped {posts().length} posts</div>
+
+      <For each={posts()}>
+        {(post) => (
+          <div>
+            <strong>{post.title}</strong>
+            <div>by {post.author}</div>
+          </div>
+        )}
+      </For>
+    </div>
+  )
+}
+```
+
+### Example 3: Form Auto-Fill
+
+```tsx
+import { Component, createSignal, Show } from 'solid-js'
+import { useBrowserSession } from '@teleport/neko-portal-cdp/solidjs'
+
+export const AutoFill: Component = () => {
+  const session = useBrowserSession({
+    cdpUrl: 'http://localhost:9223',
+  })
+
+  const [formData] = createSignal({
+    email: 'user@example.com',
+    password: 'SecurePassword123',
+  })
+
+  const handleAutoFill = async () => {
+    await session.connect()
+    await session.goto('https://example.com/login')
+
+    // Analyze page to find form
+    const structure = await session.analyzePage()
+
+    const loginForm = structure.forms.find(f => f.intent === 'login')
+
+    if (loginForm && session.page()) {
+      // Fill inputs
+      for (const input of loginForm.inputs) {
+        const name = input.name || input.type
+        const value = formData()[name as keyof typeof formData()]
+
+        if (value && input.element.selectors.smart) {
+          await session.page()!.fill(input.element.selectors.smart, value)
+        }
+      }
+
+      // Submit
+      if (loginForm.submitButton?.element.selectors.smart) {
+        await session.page()!.click(loginForm.submitButton.element.selectors.smart)
+        await session.page()!.waitForNavigation()
+      }
+
+      // Save session
+      await session.saveSession('login-session.json')
+    }
+  }
+
+  return (
+    <div>
+      <button onClick={handleAutoFill}>Auto-Fill Login Form</button>
+
+      <Show when={session.pageStructure()}>
+        <div>
+          Forms detected: {session.pageStructure()!.forms.length}
+        </div>
+      </Show>
+    </div>
+  )
+}
 ```
 
 ---
 
-## Configuration Reference
+## Best Practices
 
-### Development Mode (`tokscope-dev/chromium.conf`)
+### 1. Resource Management
 
-```ini
-[program:chromium]
-command=/usr/bin/chromium \
-  --remote-debugging-port=9222 \
-  --remote-debugging-address=127.0.0.1 \
-  --window-position=0,0 \
-  --display=:99 \
-  --no-first-run \
-  --start-maximized \
-  --bwsi \
-  --disable-gpu \
-  --disable-dev-shm-usage \
-  --no-sandbox \
-  --disable-setuid-sandbox \
-  --explicitly-allowed-ports=8020
-autorestart=true
-priority=800
+```tsx
+// ✅ Good: useBrowserSession auto-cleans up on unmount
+const MyComponent: Component = () => {
+  const session = useBrowserSession({ ... })
 
-[program:debug-proxy]
-command=/usr/bin/socat TCP-LISTEN:9223,fork,reuseaddr TCP:127.0.0.1:9222
-autorestart=true
-priority=900
+  // Cleanup happens automatically via onCleanup
+  return <div>...</div>
+}
+
+// ❌ Bad: Manual cleanup needed
+const BadComponent: Component = () => {
+  const coreSession = new BrowserSession({ ... })
+
+  // No automatic cleanup!
+  return <div>...</div>
+}
 ```
 
-### SolidJS Environment Variables
+### 2. Reactive Effects
 
-```bash
-# .env
-VITE_CDP_URL=http://localhost:9223
-VITE_NEKO_URL=http://localhost:8080
-VITE_CDP_TOKEN=your-secret-token
-VITE_CDP_TIMEOUT=10000
+```tsx
+// ✅ Good: Use createEffect for reactive operations
+const MyComponent: Component = () => {
+  const session = useBrowserSession({ ... })
+
+  createEffect(() => {
+    const data = session.interceptedData()
+    console.log(`Captured ${data.length} items`)
+  })
+
+  return <div>...</div>
+}
+
+// ❌ Bad: Direct access without reactivity
+const BadComponent: Component = () => {
+  const session = useBrowserSession({ ... })
+
+  // This won't react to changes!
+  const count = session.interceptedData().length
+
+  return <div>{count}</div>
+}
+```
+
+### 3. Error Handling
+
+```tsx
+// ✅ Good: Display errors reactively
+const MyComponent: Component = () => {
+  const session = useBrowserSession({ ... })
+
+  return (
+    <div>
+      <Show when={session.error()}>
+        <div style={{ color: 'red' }}>Error: {session.error()}</div>
+      </Show>
+    </div>
+  )
+}
+
+// ✅ Good: Handle errors in async operations
+const handleNavigate = async () => {
+  try {
+    await session.goto('https://example.com')
+  } catch (err) {
+    console.error('Navigation failed:', err)
+  }
+}
+```
+
+### 4. Conditional Rendering
+
+```tsx
+// ✅ Good: Use Show for conditional content
+const MyComponent: Component = () => {
+  const session = useBrowserSession({ ... })
+
+  return (
+    <Show when={session.connected()} fallback={<div>Connecting...</div>}>
+      <div>Connected to: {session.currentUrl()}</div>
+    </Show>
+  )
+}
+
+// ❌ Bad: JavaScript ternary (works but less efficient)
+const BadComponent: Component = () => {
+  const session = useBrowserSession({ ... })
+
+  return session.connected()
+    ? <div>Connected</div>
+    : <div>Connecting</div>
+}
+```
+
+### 5. Network Interception
+
+```tsx
+// ✅ Good: Define filters upfront
+const MyComponent: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
+
+  const { interceptedData } = useNetworkInterception(page, [
+    { urlPattern: /\/api\//, bodyParser: 'json' },
+    { urlPattern: /\.json$/, bodyParser: 'json' },
+  ])
+
+  return <div>...</div>
+}
+
+// ✅ Good: Add filters dynamically
+const handleAddFilter = () => {
+  addFilter({ urlPattern: /\/graphql/, bodyParser: 'json' })
+}
+```
+
+### 6. Plugin Management
+
+```tsx
+// ✅ Good: Register plugins when page is ready
+const MyComponent: Component = () => {
+  const { page } = useCDP({ autoConnect: true })
+  const { registerPlugin } = usePageAnalyzer(page)
+
+  createEffect(() => {
+    if (page()) {
+      registerPlugin(new CustomPlugin())
+    }
+  })
+
+  return <div>...</div>
+}
 ```
 
 ---
 
-## Related Documentation
+## TypeScript Integration
 
-- [neko_portal_solidjs.md](./neko_portal_solidjs.md) - Neko WebRTC viewer with SolidJS
-- [architecture.md](./architecture.md) - Overall system architecture
-- [workbench.md](./workbench.md) - Interactive development workflow
+### Type Exports
 
-## External Resources
+```tsx
+import type {
+  UseBrowserSessionReturn,
+  UseCDPReturn,
+  UseNetworkInterceptionReturn,
+  UsePageAnalyzerReturn,
+  BrowserControllerProps,
+  NetworkMonitorProps,
+  PageAnalyzerPanelProps,
+} from '@teleport/neko-portal-cdp/solidjs'
+```
 
-- [Chrome DevTools Protocol Documentation](https://chromedevtools.github.io/devtools-protocol/)
-- [Playwright CDP API](https://playwright.dev/docs/api/class-cdpsession)
-- [SolidJS Documentation](https://www.solidjs.com/docs/latest)
-- [SolidJS Reactivity](https://www.solidjs.com/tutorial/introduction_signals)
+### Component Props Typing
+
+```tsx
+import type { Component } from 'solid-js'
+import type { BrowserSessionOptions } from '@teleport/neko-portal-cdp'
+
+interface MyComponentProps {
+  sessionOptions?: BrowserSessionOptions
+  onDataCaptured?: (data: any[]) => void
+}
+
+export const MyComponent: Component<MyComponentProps> = (props) => {
+  const session = useBrowserSession(props.sessionOptions || {})
+
+  createEffect(() => {
+    const data = session.interceptedData()
+    if (data.length > 0) {
+      props.onDataCaptured?.(data)
+    }
+  })
+
+  return <div>...</div>
+}
+```
 
 ---
 
-**Last Updated**: 2025-10-21
-**Chromium Version**: 139.0.7258.154
-**CDP Protocol Version**: 1.3
-**SolidJS Version**: 1.8.0
+## Performance Considerations
+
+### 1. Memoization
+
+```tsx
+// ✅ Good: Use createMemo for expensive computations
+import { createMemo } from 'solid-js'
+
+const MyComponent: Component = () => {
+  const session = useBrowserSession({ ... })
+
+  const filteredData = createMemo(() => {
+    return session.interceptedData().filter(item => item.type === 'video')
+  })
+
+  return <div>Filtered: {filteredData().length}</div>
+}
+```
+
+### 2. Batch Updates
+
+```tsx
+// ✅ Good: Use batch for multiple state updates
+import { batch } from 'solid-js'
+
+const handleMultipleUpdates = () => {
+  batch(() => {
+    setData1(...)
+    setData2(...)
+    setData3(...)
+  })
+}
+```
+
+### 3. Selective Effects
+
+```tsx
+// ✅ Good: Only react to specific changes
+createEffect(() => {
+  const url = session.currentUrl()
+  console.log('URL changed:', url)
+})
+
+// Instead of:
+createEffect(() => {
+  console.log('Something changed:', session)  // Runs on any change
+})
+```
+
+---
+
+## Troubleshooting
+
+### Common Issues
+
+**1. Hook not updating**
+
+```tsx
+// ❌ Problem: Accessing value directly
+const data = session.interceptedData()  // Static snapshot
+
+// ✅ Solution: Use accessor in reactive context
+createEffect(() => {
+  const data = session.interceptedData()  // Reactive
+  console.log(data)
+})
+```
+
+**2. Memory leaks**
+
+```tsx
+// ❌ Problem: Manual event listeners without cleanup
+onMount(() => {
+  session.on('event', handler)
+  // No cleanup!
+})
+
+// ✅ Solution: Use hooks (they auto-cleanup)
+const session = useBrowserSession({ ... })
+// Automatically cleaned up on unmount
+```
+
+**3. Stale closures**
+
+```tsx
+// ❌ Problem: Closure captures old value
+const handler = () => {
+  console.log(session.interceptedData())  // May be stale
+}
+
+// ✅ Solution: Access signal inside function
+const handler = () => {
+  const data = session.interceptedData()  // Always fresh
+  console.log(data)
+}
+```
+
+---
+
+## API Reference Summary
+
+### Hooks
+
+| Hook | Purpose | Returns |
+|------|---------|---------|
+| **useBrowserSession** | Full automation features | Reactive state + actions + BrowserSession instance |
+| **useCDP** | Basic CDP connection | Browser, page, connection status |
+| **useNetworkInterception** | Network capture | Requests, data, controls |
+| **usePageAnalyzer** | Page analysis | Structure, plugins, analysis controls |
+
+### Components
+
+| Component | Purpose | Key Features |
+|-----------|---------|-------------|
+| **BrowserController** | Connection & navigation UI | Connect/disconnect, URL nav, session save/load |
+| **NetworkMonitor** | Network monitoring UI | Request list, data viewer, statistics |
+| **PageAnalyzerPanel** | Page analysis UI | Semantic analysis, forms, AI insights |
+
+---
+
+## Migration from Direct Core Usage
+
+### Before: Using Core Directly
+
+```tsx
+// ❌ Manual setup, no reactivity
+import { BrowserSession } from '@teleport/neko-portal-cdp'
+
+const MyComponent: Component = () => {
+  const [connected, setConnected] = createSignal(false)
+  const [data, setData] = createSignal([])
+
+  const session = new BrowserSession({ ... })
+
+  onMount(async () => {
+    await session.connect()
+    setConnected(true)
+
+    session.on('network:data', () => {
+      setData(session.getInterceptedData())
+    })
+  })
+
+  onCleanup(async () => {
+    await session.disconnect()
+  })
+
+  return <div>...</div>
+}
+```
+
+### After: Using Hooks
+
+```tsx
+// ✅ Automatic setup, full reactivity
+import { useBrowserSession } from '@teleport/neko-portal-cdp/solidjs'
+
+const MyComponent: Component = () => {
+  const session = useBrowserSession({ ... })
+
+  onMount(() => {
+    session.connect()
+  })
+
+  // Reactive state automatically managed
+  // Cleanup automatically handled
+
+  return <div>...</div>
+}
+```
+
+---
+
+## Conclusion
+
+The CDP SolidJS Adapters provide a **complete, reactive integration** of the CDP Core Library into SolidJS applications. All hooks and components are **fully implemented** and **production-ready**.
+
+### Key Takeaways
+
+1. **Use `useBrowserSession`** for full automation features
+2. **Use `useCDP`** for simple CDP connectivity
+3. **Compose hooks** for custom workflows
+4. **Leverage components** for rapid UI development
+5. **Always handle errors** reactively with `Show` and error signals
+6. **Trust automatic cleanup** - hooks handle resource management
+
+### Resources
+
+- **Source Code:** `neko-portal-cdp/src/solidjs/`
+- **Core Library:** `neko-portal-cdp/src/core/`
+- **Type Definitions:** Exported from both packages
+- **Example App:** `neko-portal-cdp/src/solidjs/examples/CompleteDashboard.tsx`
+
+---
+
+**Document Version:** 2.0
+**Last Updated:** 2025-10-21
+**Implementation Status:** ✅ Complete

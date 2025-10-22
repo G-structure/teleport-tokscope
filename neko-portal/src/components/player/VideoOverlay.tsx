@@ -47,6 +47,7 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
   const [wheelThrottle, setWheelThrottle] = createSignal(false)
   const [isMouseDown, setIsMouseDown] = createSignal(false)
   const [lastTextAreaValue, setLastTextAreaValue] = createSignal('')
+  const [focused, setFocused] = createSignal(false)
 
   // Buffered mouse events for implicit hosting
   const [reqMouseDown, setReqMouseDown] = createSignal<MouseEvent | null>(null)
@@ -123,6 +124,13 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
    * Mouse down handler
    */
   const onMouseDown = (e: MouseEvent) => {
+    console.log('[VideoOverlay] Mouse down:', {
+      locked: remote.state.locked,
+      controlling: remote.controlling(),
+      hosting: remote.hosting(),
+      button: e.button,
+    })
+
     setIsMouseDown(true)
 
     if (remote.state.locked) return
@@ -168,6 +176,8 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
 
       syncClipboard()
     }
+
+    setFocused(true)
   }
 
   /**
@@ -181,6 +191,11 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
         scrollLock: e.getModifierState('ScrollLock'),
       })
     }
+
+    if (keyboard) {
+      keyboard.reset()
+    }
+    setFocused(false)
   }
 
   /**
@@ -313,6 +328,35 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
   })
 
   /**
+   * Focus management - critical for capturing keyboard/mouse events
+   * When hosting and focused, the overlay must have browser focus
+   */
+  createEffect(() => {
+    // Detect touch devices
+    const isTouchDevice =
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0) &&
+      window.matchMedia('(pointer: coarse)').matches
+
+    // Focus opens the keyboard on mobile, so skip auto-focus on touch devices
+    if (isTouchDevice) {
+      return
+    }
+
+    console.log('[VideoOverlay] Focus effect:', {
+      focused: focused(),
+      hosting: remote.hosting(),
+      locked: remote.state.locked,
+      overlayRef: !!overlayRef,
+    })
+
+    // In order to capture key events, overlay must be focused
+    if (focused() && remote.hosting() && !remote.state.locked && overlayRef) {
+      console.log('[VideoOverlay] Focusing overlay')
+      overlayRef.focus()
+    }
+  })
+
+  /**
    * Sync clipboard from browser to remote
    */
   const syncClipboard = async () => {
@@ -397,7 +441,7 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
       ref={overlayRef}
       class={`neko-overlay ${props.class || ''}`}
       spellcheck={false}
-      tabindex="0"
+      tabIndex={0}
       data-gramm="false"
       style={{
         position: 'absolute',
@@ -412,6 +456,7 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
         background: 'transparent',
         resize: 'none',
         'pointer-events': remote.hosting() ? 'auto' : 'none',
+        'z-index': 10,
       }}
       onClick={stopPrevent(() => {})}
       onContextMenu={stopPrevent(() => {})}

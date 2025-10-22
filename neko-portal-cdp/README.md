@@ -723,6 +723,195 @@ console.log(structure.custom['reddit-posts'])
 
 ## 🔌 Framework Integration
 
+### SolidJS (Built-in Support)
+
+This library includes first-class SolidJS adapters with reactive hooks and pre-built components.
+
+**Installation:**
+
+```bash
+npm install @teleport/neko-portal-cdp playwright solid-js
+```
+
+**Quick Start:**
+
+```tsx
+import { useBrowserSession } from '@teleport/neko-portal-cdp/solidjs'
+import { Show } from 'solid-js'
+
+export const MyComponent = () => {
+  const session = useBrowserSession({
+    cdpUrl: 'http://localhost:9223',
+    autoLoad: true,
+    networkFilters: [{ urlPattern: /api\//, bodyParser: 'json' }]
+  })
+
+  return (
+    <div>
+      <Show when={!session.connected()}>
+        <button onClick={session.connect}>Connect to Browser</button>
+      </Show>
+
+      <Show when={session.connected()}>
+        <div>Current URL: {session.currentUrl()}</div>
+        <div>Intercepted Data: {session.interceptedData().length} items</div>
+
+        <Show when={session.pageStructure()}>
+          <div>Page Type: {session.pageStructure()!.semantic.pageType}</div>
+          <div>Has Login: {session.pageStructure()!.semantic.hasLogin ? 'Yes' : 'No'}</div>
+        </Show>
+      </Show>
+    </div>
+  )
+}
+```
+
+**SolidJS Hooks:**
+
+1. **useBrowserSession** - Main hook wrapping BrowserSession with reactive state
+
+```tsx
+import { useBrowserSession } from '@teleport/neko-portal-cdp/solidjs'
+
+const session = useBrowserSession({
+  cdpUrl: 'http://localhost:9223',
+  autoLoad: true,
+  enablePlugins: true
+})
+
+// Reactive signals
+session.connected()          // boolean
+session.currentUrl()         // string
+session.interceptedData()    // any[]
+session.pageStructure()      // PageStructure | null
+session.hoveredElement()     // ElementMetadata | null
+session.error()              // string | null
+session.loading()            // boolean
+
+// Methods
+await session.connect()
+await session.disconnect()
+await session.goto(url)
+await session.analyzePage()
+await session.saveSession(filename)
+await session.loadSession(filename)
+await session.enableHoverTracking()
+session.clearInterceptedData()
+
+// Access core instance
+session.session.page          // Playwright Page
+session.session.interceptor   // NetworkInterceptor
+session.session.analyzer      // PageAnalyzer
+```
+
+2. **useNetworkInterception** - Dedicated hook for network monitoring
+
+```tsx
+import { useNetworkInterception } from '@teleport/neko-portal-cdp/solidjs'
+
+const session = useBrowserSession()
+const network = useNetworkInterception(session.page, [
+  { urlPattern: /api\//, bodyParser: 'json' }
+])
+
+// Reactive state
+network.requests()          // NetworkRequest[]
+network.interceptedData()   // any[]
+
+// Methods
+network.clearAll()
+network.addFilter(filter)
+```
+
+3. **usePageAnalyzer** - Hook for page analysis
+
+```tsx
+import { usePageAnalyzer } from '@teleport/neko-portal-cdp/solidjs'
+
+const session = useBrowserSession()
+const analyzer = usePageAnalyzer(session.page, {
+  enableDefaultPlugins: true
+})
+
+// Reactive state
+analyzer.structure()        // PageStructure | null
+analyzer.analyzing()        // boolean
+analyzer.error()            // string | null
+
+// Methods
+await analyzer.analyze({ fresh: true })
+analyzer.getPlugins()       // AnalyzerPlugin[]
+```
+
+4. **useCDP** - Low-level CDP connection hook
+
+```tsx
+import { useCDP } from '@teleport/neko-portal-cdp/solidjs'
+
+const { page, connected, connect, disconnect } = useCDP({
+  cdpUrl: 'http://localhost:9223'
+})
+```
+
+**Pre-Built SolidJS Components:**
+
+```tsx
+import {
+  BrowserController,
+  NetworkMonitor,
+  PageAnalyzerPanel
+} from '@teleport/neko-portal-cdp/solidjs'
+
+export const Dashboard = () => {
+  const session = useBrowserSession({ cdpUrl: 'http://localhost:9223' })
+
+  return (
+    <div style={{ display: 'flex' }}>
+      <aside>
+        {/* Browser control panel */}
+        <BrowserController
+          options={{ cdpUrl: 'http://localhost:9223', autoLoad: true }}
+          showSessionControls={true}
+        />
+
+        {/* Network request monitor */}
+        <NetworkMonitor
+          page={session.page}
+          filters={[{ urlPattern: /api\//, bodyParser: 'json' }]}
+          maxDisplay={50}
+        />
+
+        {/* Page analyzer panel */}
+        <PageAnalyzerPanel
+          page={session.page}
+          enableDefaultPlugins={true}
+        />
+      </aside>
+
+      <main>
+        <Show when={session.connected()}>
+          <div>URL: {session.currentUrl()}</div>
+          <div>Intercepted: {session.interceptedData().length}</div>
+        </Show>
+      </main>
+    </div>
+  )
+}
+```
+
+See `src/examples/CompleteDashboard.tsx` for a complete working example.
+
+**Running the example:**
+
+```bash
+# Start dev browser (from parent directory)
+cd .. && docker compose up -d
+
+# Start dashboard dev server
+npm run dev
+# Opens at http://localhost:3000
+```
+
 ### React Example
 
 ```tsx
