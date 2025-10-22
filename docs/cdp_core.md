@@ -2370,6 +2370,1092 @@ if (emailInput) {
 
 ---
 
+## Follow-up Q&A: Implementation Insights
+
+**Date:** 2025-10-21
+
+This section addresses common implementation questions and design considerations when working with the CDP Core Library.
+
+### Q1: How do we plan to match the position of the cursor from the neko browser to Playwright CDP?
+
+#### Current Implementation in Neko Portal
+
+**Neko's Native Mouse Coordinate Mapping** (VideoOverlay component):
+
+```typescript
+const sendMousePos = (e: MouseEvent) => {
+  const { w, h } = resolution()  // Remote resolution (e.g., 1920x1080)
+  const rect = overlayRef!.getBoundingClientRect()  // Overlay size (e.g., 960x540)
+
+  return {
+    x: Math.round((w / rect.width) * (e.clientX - rect.left)),
+    y: Math.round((h / rect.height) * (e.clientY - rect.top))
+  }
+}
+```
+
+**Key Points:**
+- Neko's overlay captures browser events in CSS pixels
+- Remote browser runs at native resolution (1920x1080)
+- Scaling formula: `remoteX = (remoteWidth / overlayWidth) * (eventX - overlayLeft)`
+- Coordinates rounded to integers for pixel-perfect positioning
+
+#### Three-Layer Coordinate System
+
+**NeuroForge Architecture:**
+
+```
+Layer 1: AI Overlay Canvas     →  User interaction surface (e.g., 900x540)
+              ↓
+Layer 2: Neko Video Display    →  WebRTC stream viewport (e.g., 960x540)
+              ↓
+Layer 3: Actual Browser (CDP)  →  Remote Chromium (e.g., 1920x1080)
+```
+
+**Complete Transformation Chain:**
+
+1. **User clicks on AI overlay** at canvas position `(450, 270)`
+2. **Canvas → Display:** Scale to video element dimensions
+   ```typescript
+   displayX = (450 / 900) * 960 = 480
+   displayY = (270 / 540) * 540 = 270
+   ```
+3. **Display → Browser:** Scale to remote resolution
+   ```typescript
+   browserX = Math.round((480 / 960) * 1920) = 960
+   browserY = Math.round((270 / 540) * 1080) = 540
+   ```
+4. **CDP Element Query:**
+   ```typescript
+   const element = await inspector.getElementAtPoint({ x: 960, y: 540 })
+   ```
+
+#### Integration with ElementInspector
+
+**Complete Workflow Example (Neko Portal → CDP Element Detection):**
+
+```typescript
+// In VideoOverlay component (Neko Portal)
+const handleMouseMove = async (e: MouseEvent) => {
+  // Step 1: Get overlay position
+  const rect = overlayRef.getBoundingClientRect()
+  const canvasX = e.clientX - rect.left
+  const canvasY = e.clientY - rect.top
+
+  // Step 2: Transform to browser coordinates
+  const mapper = new CoordinateMapper(
+    { width: rect.width, height: rect.height },      // Canvas (overlay)
+    { width: videoRef.videoWidth, height: videoRef.videoHeight }, // Display (video)
+    { width: remoteWidth, height: remoteHeight }     // Browser (CDP)
+  )
+
+  const browserPoint = mapper.canvasToBrowser({ x: canvasX, y: canvasY })
+
+  // Step 3: Query element via CDP
+  const inspector = new ElementInspector(page)
+  const element = await inspector.getElementAtPoint(browserPoint)
+
+  // Step 4: Transform element bounds back to canvas for highlighting
+  const canvasBounds = mapper.browserBoundsToCanvas(element.bounds)
+
+  // Step 5: Draw highlight on overlay canvas
+  overlayRenderer.drawHighlight(canvasBounds)
+}
+```
+
+#### Answer Summary
+
+**How we match cursor position:**
+
+1. ✅ **Use existing Neko scaling algorithm** - Already proven in production
+2. ✅ **Extend with CoordinateMapper module** - Handles 3-layer transform (canvas → display → browser)
+3. ✅ **Leverage CDP's `DOM.getNodeForLocation`** - Native Chrome method for coordinate → element
+4. ✅ **Bidirectional mapping** - Can transform browser bounds back to canvas for highlighting
+5. ✅ **Event-driven updates** - CoordinateMapper emits events when dimensions change (resize handling)
+
+**Key advantages:**
+- **Proven accuracy** - Neko's scaling works pixel-perfect today
+- **Automatic scaling** - Handles any resolution mismatch
+- **No manual calibration** - Dimensions read from video metadata
+- **Resilient to resize** - Updates on window/viewport changes
+
+---
+
+### Q2: Is Module 4 (ActionGraph) complete enough to replace the actions + logic defined in `lib/`?
+
+#### Current `lib/` Implementation Analysis
+
+**Existing Automation Clients:**
+
+**`lib/browser-automation-client.ts`** (TikTok):
+- `initialize()` - Connect to browser, load cookies
+- `navigateToChatGPT()` - Navigate to specific URL
+- `authenticateQR()` - Multi-step authentication flow
+- `sampleForYouFeed(count)` - Navigate, scroll, intercept network
+- `sampleWatchHistory()` - Navigate, wait for API, extract data
+- `extractAuthData()` - Read cookies and localStorage
+
+**`lib/chatgpt-automation-client.ts`** (ChatGPT):
+- `initialize()` - Connect to browser, load cookies
+- `navigateToChatGPT()` - Navigate to chatgpt.com
+- `isAuthenticated()` - Check login state
+- `sendMessage(message)` - Type message, wait for response
+- `batchConversation(messages)` - Loop through multiple messages
+- `getCurrentConversation()` - Extract conversation history
+- `exportAllConversations()` - Scrape sidebar, extract all conversations
+
+#### ActionGraph Current Capabilities
+
+**From Module 4:**
+
+```typescript
+export type ActionType =
+  | 'navigate'      // ✅ Covers navigateToChatGPT()
+  | 'click'         // ✅ Covers button clicks
+  | 'fill'          // ✅ Covers input fields
+  | 'type'          // ✅ Covers sendMessage()
+  | 'select'        // ✅ Covers dropdowns
+  | 'hover'         // ✅ Covers hover actions
+  | 'scroll'        // ✅ Covers feed scrolling
+  | 'wait'          // ✅ Covers wait for selectors/timeouts
+  | 'extract'       // ✅ Covers data extraction
+  | 'conditional'   // ⚠️ Basic support, needs expansion
+  | 'loop'          // ⚠️ Basic support, needs expansion
+```
+
+#### Gap Analysis: What's Missing?
+
+##### 1. **Network Interception** ❌ Not Supported
+
+**Current `lib/` pattern:**
+```typescript
+// In browser-automation-client.ts
+private async setupNetworkInterception() {
+  this.page.on('response', async response => {
+    if (response.url().includes('/api/recommend/item_list/')) {
+      const data = await response.json()
+      this.forYouVideos.push(...data.itemList)
+    }
+  })
+}
+```
+
+**ActionGraph gap:** No action type for network interception
+
+**Proposed fix:**
+```typescript
+export type ActionType =
+  | 'navigate'
+  | 'click'
+  // ... existing types
+  | 'intercept'    // NEW: Network request interception
+  | 'extract-api'  // NEW: Extract data from API response
+```
+
+##### 2. **Cookie/Session Management** ❌ Not Supported
+
+**ActionGraph gap:** No action type for session/cookie management
+
+**Proposed fix:**
+```typescript
+export type ActionType =
+  | 'navigate'
+  // ... existing types
+  | 'save-session'   // NEW: Save cookies/localStorage
+  | 'load-session'   // NEW: Restore cookies/localStorage
+  | 'extract-state'  // NEW: Extract browser state
+```
+
+##### 3. **Authentication Flows** ⚠️ Partially Supported
+
+**Gap:** Domain-specific logic (QR extraction, screenshot analysis)
+
+**Proposed fix:** Allow custom action types via plugin system:
+```typescript
+export type ActionType =
+  | 'navigate'
+  // ... existing types
+  | 'custom'  // NEW: Execute custom function
+
+// Usage:
+graph.addAction({
+  type: 'custom',
+  params: {
+    function: async (context) => {
+      const screenshot = await context.page.screenshot()
+      const qr = await qrExtractor.extract(screenshot)
+      console.log('QR:', qr.data)
+      return { qrCode: qr.data }
+    }
+  }
+})
+```
+
+##### 4. **Response Detection** ⚠️ Partially Supported
+
+**Proposed fix:**
+```typescript
+export type ActionType =
+  | 'navigate'
+  // ... existing types
+  | 'wait-all'      // NEW: Wait for multiple conditions
+  | 'wait-custom'   // NEW: Custom wait function
+```
+
+##### 5. **Loop Complexity** ⚠️ Basic Support Only
+
+**Gap:** Loop variable access, aggregating results, conditional breaks
+
+**Proposed fix:**
+```typescript
+export interface ActionNode {
+  id: string
+  type: ActionType
+  params: Record<string, any>
+  selector?: string
+  metadata?: {
+    element?: ElementMetadata
+    intent?: string
+    required?: boolean
+  }
+  dependencies: string[]
+  condition?: (context: ActionContext) => boolean | Promise<boolean>
+
+  // NEW: Loop configuration
+  loop?: {
+    count?: number
+    items?: string  // Variable name containing array
+    variable?: string  // Variable name for current item
+    breakOn?: (context: ActionContext) => boolean
+  }
+}
+```
+
+#### Extended Action Types Needed
+
+**Comprehensive list of additions:**
+
+```typescript
+export type ActionType =
+  // Existing (from cdp_core.md)
+  | 'navigate'
+  | 'click'
+  | 'fill'
+  | 'type'
+  | 'select'
+  | 'hover'
+  | 'scroll'
+  | 'wait'
+  | 'extract'
+  | 'conditional'
+  | 'loop'
+
+  // NEW: Network & API
+  | 'intercept'       // Intercept network requests
+  | 'extract-api'     // Extract data from API response
+  | 'wait-request'    // Wait for specific network request
+
+  // NEW: Session Management
+  | 'save-session'    // Save cookies/localStorage
+  | 'load-session'    // Restore cookies/localStorage
+  | 'extract-state'   // Extract browser state (cookies, localStorage, sessionStorage)
+
+  // NEW: Screenshot & Media
+  | 'screenshot'      // Take screenshot
+  | 'pdf'             // Generate PDF
+
+  // NEW: Advanced Waits
+  | 'wait-all'        // Wait for multiple conditions
+  | 'wait-custom'     // Execute custom wait function
+  | 'wait-visible'    // Wait for element to be visible
+  | 'wait-hidden'     // Wait for element to be hidden
+
+  // NEW: Custom Extensions
+  | 'custom'          // Execute custom function
+  | 'javascript'      // Execute JavaScript in page context
+
+  // NEW: File Operations
+  | 'download'        // Handle file downloads
+  | 'upload'          // Upload files
+
+  // NEW: Frame/Tab Management
+  | 'switch-frame'    // Switch to iframe
+  | 'new-tab'         // Open new tab
+  | 'close-tab'       // Close tab
+```
+
+#### Answer Summary
+
+**Is ActionGraph complete enough?**
+
+**Current Status:** ❌ **No, but close**
+
+**What's missing:**
+
+1. ❌ **Network interception** - Critical for data extraction (TikTok, API scraping)
+2. ❌ **Session management** - Essential for authentication persistence
+3. ⚠️ **Authentication flows** - Need custom action support for domain-specific logic (QR codes, OAuth)
+4. ⚠️ **Complex waits** - Need `wait-all`, `wait-custom` for response detection
+5. ⚠️ **Advanced loops** - Need loop variables, result aggregation, conditional breaks
+
+**Required additions:**
+
+```typescript
+// Minimum viable additions to ActionType:
+| 'intercept'       // Network interception
+| 'save-session'    // Cookie/localStorage save
+| 'load-session'    // Cookie/localStorage restore
+| 'wait-all'        // Multiple wait conditions
+| 'custom'          // Escape hatch for domain logic
+
+// Enhanced loop support:
+loop?: {
+  items?: string      // Variable containing array
+  variable?: string   // Loop variable name
+  breakOn?: (ctx) => boolean
+}
+```
+
+**Recommendation:**
+
+✅ **Use ActionGraph as foundation, extend with 5 critical action types**
+✅ **Keep domain clients (`ChatGPTAutomationClient`) as thin wrappers**
+✅ **Generate ActionGraph instances from NeuroForge demonstrations**
+✅ **Export graphs to TypeScript for production use**
+
+**Timeline:** 2-4 hours to implement missing action types in ActionGraph
+
+---
+
+### Q3: How can Module 7 (PageAnalyzer) be expanded and improved? Can it be more modular?
+
+#### Current Implementation Limitations
+
+**From Module 7:**
+
+```typescript
+export class PageAnalyzer extends EventEmitter {
+  async analyze(): Promise<PageStructure> {
+    const [forms, buttons, links, tables, inputs, navigation] = await Promise.all([
+      this.analyzeForms(),
+      this.analyzeButtons(),
+      this.analyzeLinks(),
+      this.analyzeTables(),
+      this.analyzeInputs(),
+      this.analyzeNavigation(),
+    ])
+
+    const semantic = await this.analyzeSemantics(forms, buttons, inputs)
+
+    return { forms, buttons, links, tables, inputs, navigation, semantic }
+  }
+}
+```
+
+**Limitations:**
+1. **Monolithic class** - All analysis in one service
+2. **Fixed analyzers** - Can't add new analysis types without editing core
+3. **No caching** - Re-analyzes entire page on every call
+4. **Limited semantic understanding** - Hardcoded patterns only
+5. **No extensibility** - Can't plug in custom analyzers
+
+#### Proposed Modular Architecture
+
+**Plugin-Based Analyzer System:**
+
+```typescript
+// lib/cdp-core/page-analyzer/PageAnalyzer.ts
+
+export interface AnalyzerPlugin {
+  name: string
+  analyze(page: Page, inspector: ElementInspector): Promise<any>
+  dependencies?: string[]  // Other plugins this depends on
+}
+
+export class PageAnalyzer extends EventEmitter {
+  private page: Page
+  private inspector: ElementInspector
+  private plugins: Map<string, AnalyzerPlugin> = new Map()
+  private cache: Map<string, any> = new Map()
+  private cacheTimestamp: number = 0
+
+  constructor(page: Page) {
+    super()
+    this.page = page
+    this.inspector = new ElementInspector(page)
+
+    // Register default plugins
+    this.registerPlugin(new FormAnalyzerPlugin())
+    this.registerPlugin(new ButtonAnalyzerPlugin())
+    this.registerPlugin(new TableAnalyzerPlugin())
+    this.registerPlugin(new SemanticAnalyzerPlugin())
+  }
+
+  registerPlugin(plugin: AnalyzerPlugin): void {
+    this.plugins.set(plugin.name, plugin)
+    this.emit('plugin:registered', { name: plugin.name })
+  }
+
+  async analyze(options?: {
+    plugins?: string[]  // Only run specific plugins
+    fresh?: boolean     // Bypass cache
+    timeout?: number    // Cache lifetime
+  }): Promise<PageStructure> {
+    const cacheAge = Date.now() - this.cacheTimestamp
+    const cacheValid = cacheAge < (options?.timeout || 5000)
+
+    if (!options?.fresh && cacheValid && this.cache.size > 0) {
+      this.emit('analysis:cached', { age: cacheAge })
+      return this.buildStructure()
+    }
+
+    // Clear cache
+    this.cache.clear()
+    this.cacheTimestamp = Date.now()
+
+    // Determine which plugins to run
+    const pluginsToRun = options?.plugins
+      ? options.plugins.map(name => this.plugins.get(name)!).filter(Boolean)
+      : Array.from(this.plugins.values())
+
+    // Topological sort based on dependencies
+    const sorted = this.topologicalSort(pluginsToRun)
+
+    // Run plugins in order
+    for (const plugin of sorted) {
+      this.emit('analysis:plugin:start', { name: plugin.name })
+
+      const result = await plugin.analyze(this.page, this.inspector)
+      this.cache.set(plugin.name, result)
+
+      this.emit('analysis:plugin:complete', { name: plugin.name, result })
+    }
+
+    this.emit('analysis:complete', { plugins: sorted.length })
+    return this.buildStructure()
+  }
+
+  private buildStructure(): PageStructure {
+    return {
+      forms: this.cache.get('forms') || [],
+      buttons: this.cache.get('buttons') || [],
+      links: this.cache.get('links') || [],
+      tables: this.cache.get('tables') || [],
+      inputs: this.cache.get('inputs') || [],
+      navigation: this.cache.get('navigation') || [],
+      semantic: this.cache.get('semantic') || {},
+
+      // Allow plugins to add custom data
+      custom: Object.fromEntries(
+        Array.from(this.cache.entries()).filter(
+          ([key]) => !['forms', 'buttons', 'links', 'tables', 'inputs', 'navigation', 'semantic'].includes(key)
+        )
+      )
+    }
+  }
+}
+```
+
+#### Individual Analyzer Plugins
+
+**1. Semantic Analyzer Plugin (AI-Powered):**
+
+```typescript
+// lib/cdp-core/page-analyzer/plugins/SemanticAnalyzerPlugin.ts
+
+export interface SemanticAnalysis {
+  pageType: 'login' | 'dashboard' | 'article' | 'product' | 'search-results' | 'unknown'
+  hasLogin: boolean
+  hasSearch: boolean
+  hasCheckout: boolean
+  mainContentArea?: ElementBounds
+  primaryAction?: string  // e.g., "Sign up", "Buy now", "Read more"
+  aiInsights?: {
+    intent: string
+    confidence: number
+    suggestions: string[]
+  }
+}
+
+export class SemanticAnalyzerPlugin implements AnalyzerPlugin {
+  name = 'semantic'
+  dependencies = ['forms', 'buttons', 'links']  // Depends on other analyzers
+
+  async analyze(page: Page, inspector: ElementInspector): Promise<SemanticAnalysis> {
+    // Get results from other analyzers
+    const forms = inspector.cache.get('forms') || []
+    const buttons = inspector.cache.get('buttons') || []
+    const links = inspector.cache.get('links') || []
+
+    // Basic semantic analysis
+    const hasLogin = forms.some(f => f.intent === 'login') ||
+                      buttons.some(b => b.text.toLowerCase().includes('login'))
+
+    const hasSearch = forms.some(f => f.intent === 'search') ||
+                       links.some(l => l.href.includes('/search'))
+
+    const hasCheckout = forms.some(f => f.intent === 'checkout') ||
+                         buttons.some(b => b.text.toLowerCase().includes('checkout'))
+
+    // Detect main content area
+    const mainContentArea = await this.detectMainContentArea(page)
+
+    // Infer page type
+    const pageType = this.inferPageType({ hasLogin, hasSearch, hasCheckout, forms, buttons })
+
+    // AI-powered insights (optional)
+    const aiInsights = await this.getAIInsights(page, {
+      hasLogin,
+      hasSearch,
+      hasCheckout,
+      pageType
+    })
+
+    return {
+      pageType,
+      hasLogin,
+      hasSearch,
+      hasCheckout,
+      mainContentArea,
+      primaryAction: this.detectPrimaryAction(buttons),
+      aiInsights,
+    }
+  }
+
+  private async detectMainContentArea(page: Page): Promise<ElementBounds | undefined> {
+    // Use heuristics: largest content area, main tag, role="main", etc.
+    const candidates = await page.$$('main, [role="main"], article, .content, #content')
+
+    if (candidates.length === 0) return undefined
+
+    // Find largest visible element
+    let largestArea = 0
+    let largestBounds: ElementBounds | undefined
+
+    for (const candidate of candidates) {
+      const box = await candidate.boundingBox()
+      if (!box) continue
+
+      const area = box.width * box.height
+      if (area > largestArea) {
+        largestArea = area
+        largestBounds = {
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+        }
+      }
+    }
+
+    return largestBounds
+  }
+}
+```
+
+**2. Data Extraction Plugin (Custom):**
+
+```typescript
+// lib/cdp-core/page-analyzer/plugins/DataExtractionPlugin.ts
+
+export interface DataPattern {
+  type: 'list' | 'grid' | 'table' | 'single'
+  container: ElementMetadata
+  items: ElementMetadata[]
+  fields: {
+    name: string
+    selector: string
+    example: string
+  }[]
+}
+
+export class DataExtractionPlugin implements AnalyzerPlugin {
+  name = 'data-patterns'
+
+  async analyze(page: Page, inspector: ElementInspector): Promise<DataPattern[]> {
+    const patterns: DataPattern[] = []
+
+    // Detect repeated structures (lists, grids)
+    const listContainers = await page.$$('ul, ol, .list, [class*="grid"]')
+
+    for (const container of listContainers) {
+      const items = await container.$$('li, .item, [class*="card"]')
+
+      if (items.length < 2) continue  // Not a pattern if < 2 items
+
+      const pattern = await this.analyzePattern(container, items, inspector)
+      if (pattern) {
+        patterns.push(pattern)
+      }
+    }
+
+    return patterns
+  }
+}
+```
+
+#### Usage Examples
+
+**Basic usage:**
+
+```typescript
+const analyzer = new PageAnalyzer(page)
+
+// Run all analyzers
+const structure = await analyzer.analyze()
+
+console.log('Forms:', structure.forms.length)
+console.log('Page type:', structure.semantic.pageType)
+console.log('AI suggestions:', structure.semantic.aiInsights?.suggestions)
+```
+
+**Custom plugin:**
+
+```typescript
+// Register custom plugin
+class RedditAnalyzerPlugin implements AnalyzerPlugin {
+  name = 'reddit'
+  dependencies = ['data-patterns']
+
+  async analyze(page: Page, inspector: ElementInspector): Promise<any> {
+    // Custom Reddit-specific analysis
+    const posts = await page.$$('.Post')
+    const subreddit = await page.$('h1').textContent()
+
+    return {
+      subreddit,
+      postCount: posts.length,
+      // ... more Reddit-specific data
+    }
+  }
+}
+
+analyzer.registerPlugin(new RedditAnalyzerPlugin())
+
+// Run only specific plugins
+const structure = await analyzer.analyze({ plugins: ['forms', 'reddit'] })
+console.log('Subreddit:', structure.custom.reddit.subreddit)
+```
+
+**Caching:**
+
+```typescript
+// First call: analyzes page
+const structure1 = await analyzer.analyze()  // Takes 500ms
+
+// Second call: uses cache (within 5s)
+const structure2 = await analyzer.analyze()  // Takes 5ms
+
+// Force fresh analysis
+const structure3 = await analyzer.analyze({ fresh: true })  // Takes 500ms
+```
+
+#### Answer Summary
+
+**How can PageAnalyzer be expanded and improved?**
+
+**✅ Make it modular via plugin system:**
+
+1. **Core PageAnalyzer** - Plugin registry, execution, caching
+2. **Plugin interface** - Standardized `analyze()` method
+3. **Dependency management** - Plugins can depend on other plugins
+4. **Built-in plugins:**
+   - `FormAnalyzerPlugin`
+   - `ButtonAnalyzerPlugin`
+   - `TableAnalyzerPlugin`
+   - `SemanticAnalyzerPlugin`
+   - `DataExtractionPlugin` (NEW - detect repeated patterns)
+5. **Custom plugins** - Users can register domain-specific analyzers
+
+**Benefits:**
+
+- ✅ **Extensible** - Add new analysis types without modifying core
+- ✅ **Selective** - Run only needed analyzers
+- ✅ **Cacheable** - Cache results, invalidate per-plugin
+- ✅ **Observable** - Events for progressive rendering
+- ✅ **Reusable** - Share plugins across projects
+- ✅ **Testable** - Test plugins in isolation
+
+**Additional improvements:**
+
+1. **AI Integration** - Plugin for Claude Code SDK analysis
+2. **Pattern Detection** - Detect repeated structures (lists, grids, tables)
+3. **Field Extraction** - Automatically detect data fields in patterns
+4. **Page Type Inference** - Classify page types (login, product, article, etc.)
+5. **Primary Action Detection** - Identify main CTA button
+
+**Implementation effort:** 4-6 hours for plugin system + 3 default plugins
+
+---
+
+### Q4: What other abstractions would be nice? Pros/cons of using `neko-portal-cdp` throughout `lib/` vs staying as-is?
+
+#### Current `lib/` Architecture
+
+**Existing pattern:**
+
+```typescript
+// lib/browser-automation-client.ts
+import { chromium, Browser, Page, BrowserContext } from 'playwright'
+
+export class BrowserAutomationClient {
+  private browser?: Browser
+  private context?: BrowserContext
+  private page?: Page
+
+  async initialize() {
+    // Direct Playwright usage
+    this.browser = await chromium.connectOverCDP('http://localhost:9223', {
+      timeout: 10000
+    })
+
+    const contexts = this.browser.contexts()
+    this.context = contexts[0] || await this.browser.newContext()
+
+    const pages = this.context.pages()
+    this.page = pages[0] || await this.context.newPage()
+
+    // Setup network interception manually
+    this.page.on('response', async (response) => {
+      if (response.url().includes('/api/recommend/')) {
+        const data = await response.json()
+        this.forYouVideos.push(...data.itemList)
+      }
+    })
+  }
+}
+```
+
+**Characteristics:**
+- ✅ **Direct control** - Full Playwright API access
+- ✅ **Flexible** - Can do anything Playwright supports
+- ❌ **Boilerplate** - Repeated connection code
+- ❌ **Manual resource management** - No automatic cleanup
+- ❌ **Ad-hoc network interception** - Custom event handlers everywhere
+- ❌ **No session management** - Cookie handling scattered
+
+#### Proposed `neko-portal-cdp` Architecture
+
+**Using CDP Core modules:**
+
+```typescript
+// lib/browser-automation-client.ts (refactored)
+import {
+  CDPSessionPool,
+  NetworkInterceptor,
+  SessionStore,
+  ActionGraph,
+  PageAnalyzer,
+} from '@teleport/cdp-core'
+
+export class BrowserAutomationClient {
+  private pool: CDPSessionPool
+  private interceptor?: NetworkInterceptor
+  private sessionStore: SessionStore
+  private graph: ActionGraph
+
+  constructor() {
+    this.pool = new CDPSessionPool({
+      cdpUrl: 'http://localhost:9223',
+      maxConnections: 1,
+    })
+
+    this.sessionStore = new SessionStore({ path: './output' })
+    this.graph = new ActionGraph()
+  }
+
+  async initialize() {
+    // Acquire session from pool
+    const session = await this.pool.acquire()
+
+    // Load saved session
+    const latestSession = await this.sessionStore.findLatest('tiktok-auth-*.json')
+    if (latestSession) {
+      await this.sessionStore.load(latestSession)
+      await this.sessionStore.applyToPage(session.page)
+    }
+
+    // Setup network interception
+    this.interceptor = new NetworkInterceptor(session.page, [
+      {
+        urlPattern: /api\/recommend\/item_list/,
+        bodyParser: 'json',
+      },
+    ])
+
+    this.interceptor.on('data:intercepted', ({ data }) => {
+      console.log(`Captured ${data.itemList.length} videos`)
+    })
+
+    await this.interceptor.start()
+  }
+}
+```
+
+#### Additional Useful Abstractions
+
+##### 1. **BrowserSession** - High-Level Session Wrapper
+
+**Purpose:** Single class that wraps CDP modules for common use cases
+
+```typescript
+// lib/cdp-core/BrowserSession.ts
+
+export class BrowserSession extends EventEmitter {
+  private pool: CDPSessionPool
+  private session?: CDPSession
+  public page?: Page
+  public interceptor?: NetworkInterceptor
+  public sessionStore: SessionStore
+  public analyzer?: PageAnalyzer
+  public inspector?: ElementInspector
+
+  constructor(options: {
+    cdpUrl?: string
+    sessionPath?: string
+    autoLoad?: boolean
+    networkFilters?: InterceptFilter[]
+  }) {
+    super()
+
+    this.pool = new CDPSessionPool({
+      cdpUrl: options.cdpUrl || 'http://localhost:9223',
+    })
+
+    this.sessionStore = new SessionStore({
+      path: options.sessionPath || './output',
+    })
+  }
+
+  async connect() {
+    // Acquire session
+    this.session = await this.pool.acquire()
+    this.page = this.session.page
+
+    // Initialize modules
+    this.analyzer = new PageAnalyzer(this.page)
+    this.inspector = new ElementInspector(this.page)
+
+    // Load saved session
+    if (options.autoLoad) {
+      const latest = await this.sessionStore.findLatest()
+      if (latest) {
+        await this.sessionStore.load(latest)
+        await this.sessionStore.applyToPage(this.page)
+      }
+    }
+
+    // Setup network interception
+    if (options.networkFilters && options.networkFilters.length > 0) {
+      this.interceptor = new NetworkInterceptor(this.page, options.networkFilters)
+      await this.interceptor.start()
+    }
+
+    this.emit('connected')
+  }
+
+  async saveSession(filename: string) {
+    if (!this.page) throw new Error('Not connected')
+
+    await this.sessionStore.extractFromPage(this.page)
+    await this.sessionStore.save(filename)
+
+    this.emit('session:saved', { filename })
+  }
+
+  async disconnect() {
+    if (this.session) {
+      await this.pool.release(this.session.id)
+    }
+
+    this.emit('disconnected')
+  }
+
+  async destroy() {
+    this.interceptor?.stop()
+    await this.analyzer?.destroy()
+    await this.inspector?.destroy()
+    await this.pool.destroyAll()
+  }
+}
+```
+
+**Usage:**
+
+```typescript
+// Simplified client code
+const browser = new BrowserSession({
+  cdpUrl: 'http://localhost:9223',
+  autoLoad: true,
+  networkFilters: [
+    { urlPattern: /api\/recommend/, bodyParser: 'json' }
+  ]
+})
+
+await browser.connect()
+
+// All modules ready
+await browser.page.goto('https://example.com')
+const structure = await browser.analyzer.analyze()
+const videos = browser.interceptor.getData()
+
+await browser.saveSession('my-session.json')
+await browser.destroy()
+```
+
+##### 2. **AutomationRecorder** - Record User Actions
+
+**Purpose:** Capture user demonstrations and build ActionGraph
+
+```typescript
+// lib/cdp-core/AutomationRecorder.ts
+
+export class AutomationRecorder extends EventEmitter {
+  private session: BrowserSession
+  private graph: ActionGraph
+  private recording: boolean = false
+  private lastAction?: string
+
+  constructor(session: BrowserSession) {
+    super()
+    this.session = session
+    this.graph = new ActionGraph()
+  }
+
+  async startRecording() {
+    this.recording = true
+    this.emit('recording:started')
+
+    // Listen for page events
+    this.session.page.on('load', () => {
+      this.recordNavigation(this.session.page.url())
+    })
+
+    this.session.page.on('click', (event) => {
+      this.recordClick(event)
+    })
+
+    // ... more event listeners
+  }
+
+  async generateCode(className: string, methodName: string): Promise<string> {
+    return this.graph.generateCode({ className, methodName })
+  }
+}
+```
+
+##### 3. **FlowBuilder** - Declarative Workflow DSL
+
+**Purpose:** Fluent API for building automation flows
+
+```typescript
+// lib/cdp-core/FlowBuilder.ts
+
+export class FlowBuilder {
+  private graph: ActionGraph
+  private currentId?: string
+
+  navigate(url: string) {
+    this.currentId = this.graph.addAction({
+      type: 'navigate',
+      params: { url },
+      dependencies: this.currentId ? [this.currentId] : [],
+    })
+    return this
+  }
+
+  click(selector: string) {
+    this.currentId = this.graph.addAction({
+      type: 'click',
+      selector,
+      dependencies: this.currentId ? [this.currentId] : [],
+    })
+    return this
+  }
+
+  fill(selector: string, value: string) {
+    this.currentId = this.graph.addAction({
+      type: 'fill',
+      selector,
+      params: { value },
+      dependencies: this.currentId ? [this.currentId] : [],
+    })
+    return this
+  }
+
+  async execute(session: BrowserSession): Promise<Map<string, ActionResult>> {
+    return await this.graph.execute({
+      page: session.page!,
+      variables: new Map(),
+      results: new Map(),
+    })
+  }
+}
+```
+
+**Usage:**
+
+```typescript
+const flow = new FlowBuilder()
+  .navigate('https://reddit.com/r/typescript')
+  .wait(2000)
+  .loop(5, (loop) => {
+    loop
+      .click('.Post')
+      .wait(1000)
+      .click('[aria-label="Upvote"]')
+  })
+
+const session = new BrowserSession({ cdpUrl: 'http://localhost:9223' })
+await session.connect()
+
+const results = await flow.execute(session)
+console.log('Flow complete:', results)
+```
+
+##### 4. **RetryHandler** - Resilient Automation
+
+**Purpose:** Automatic retry with exponential backoff
+
+```typescript
+// lib/cdp-core/RetryHandler.ts
+
+export class RetryHandler {
+  async executeWithRetry<T>(
+    action: () => Promise<T>,
+    options: {
+      maxAttempts?: number
+      baseDelay?: number
+      maxDelay?: number
+      onRetry?: (attempt: number, error: Error) => void
+    } = {}
+  ): Promise<T> {
+    const maxAttempts = options.maxAttempts || 3
+    const baseDelay = options.baseDelay || 1000
+    const maxDelay = options.maxDelay || 10000
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await action()
+      } catch (error: any) {
+        if (attempt === maxAttempts) {
+          throw error
+        }
+
+        const delay = Math.min(baseDelay * Math.pow(2, attempt - 1), maxDelay)
+        options.onRetry?.(attempt, error)
+
+        await new Promise(resolve => setTimeout(resolve, delay))
+      }
+    }
+
+    throw new Error('Retry failed')
+  }
+}
+```
+
+---
+
 ## Integration Patterns
 
 ### Framework Adapters
