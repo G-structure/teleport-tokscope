@@ -11,8 +11,7 @@
  *
  * This is the primary component that users will embed to display the Neko remote desktop.
  */
-import { Component, createSignal, onMount } from 'solid-js'
-import { useVideoStore } from '../../stores'
+import { Component, createSignal } from 'solid-js'
 
 // Player components
 import { VideoElement } from './VideoElement'
@@ -34,7 +33,6 @@ export interface NekoPlayerProps {
 export const NekoPlayer: Component<NekoPlayerProps> = (props) => {
   let containerRef: HTMLDivElement | undefined
 
-  const video = useVideoStore()
   const [controlsVisible, setControlsVisible] = createSignal(true)
   const [hideControlsTimeout, setHideControlsTimeout] = createSignal<number | undefined>(undefined)
 

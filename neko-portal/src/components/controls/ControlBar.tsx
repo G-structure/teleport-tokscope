@@ -14,6 +14,7 @@ import { VolumeControl } from './VolumeControl'
 export interface ControlBarProps {
   class?: string
   containerRef?: HTMLElement
+  style?: Record<string, string | number>
 }
 
 export const ControlBar: Component<ControlBarProps> = (props) => {
@@ -106,6 +107,7 @@ export const ControlBar: Component<ControlBarProps> = (props) => {
         gap: '12px',
         'z-index': 100,
         'pointer-events': 'none',
+        ...(props.style || {}),
       }}
     >
       {/* Left side - Play/Pause */}

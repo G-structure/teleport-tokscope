@@ -7,6 +7,7 @@
 import { BaseClient, BaseClientEvents } from './BaseClient'
 import { Member } from '../protocol/types'
 import { EVENT } from '../protocol/events'
+import { OPCODE_SERVER } from '../protocol/opcodes'
 import {
   SystemMessagePayload,
   MemberListPayload,
@@ -76,6 +77,11 @@ export interface NekoClientCallbacks {
 
   // Broadcast events
   onBroadcastStatus?(payload: BroadcastStatusPayload): void
+
+  // Data channel events (server opcodes)
+  onCursorPosition?(x: number, y: number): void
+  onCursorImage?(width: number, height: number, xhot: number, yhot: number, data: ArrayBuffer): void
+  onPong?(clientTs1: number, clientTs2: number, serverTs1: number, serverTs2: number): void
 
   // Admin events
   onAdminBan?(adminId: string, targetId: string): void
@@ -149,8 +155,65 @@ export class NekoClient extends BaseClient {
     this.callbacks.onTrack?.(track, streams[0]!)
   }
 
-  protected [EVENT.DATA](_data: any): void {
-    // Data channel messages (currently unused)
+  protected [EVENT.DATA](data: ArrayBuffer): void {
+    // Parse server opcodes from data channel
+    if (!(data instanceof ArrayBuffer) || data.byteLength < 3) {
+      this.emit('warn', 'received invalid data channel message')
+      return
+    }
+
+    const view = new DataView(data)
+    const opcode = view.getUint8(0)
+    const length = view.getUint16(1, false) // BigEndian
+
+    // Validate length
+    if (data.byteLength < 3 + length) {
+      this.emit('warn', `data channel message length mismatch: expected ${3 + length}, got ${data.byteLength}`)
+      return
+    }
+
+    switch (opcode) {
+      case OPCODE_SERVER.CURSOR_POSITION: {
+        if (length !== 4) {
+          this.emit('warn', `invalid CURSOR_POSITION payload length: ${length}`)
+          return
+        }
+        const x = view.getUint16(3, false)
+        const y = view.getUint16(5, false)
+        this.callbacks.onCursorPosition?.(x, y)
+        break
+      }
+
+      case OPCODE_SERVER.CURSOR_IMAGE: {
+        if (length < 8) {
+          this.emit('warn', `invalid CURSOR_IMAGE payload length: ${length}`)
+          return
+        }
+        const width = view.getUint16(3, false)
+        const height = view.getUint16(5, false)
+        const xhot = view.getUint16(7, false)
+        const yhot = view.getUint16(9, false)
+        const imageData = data.slice(11)
+        this.callbacks.onCursorImage?.(width, height, xhot, yhot, imageData)
+        break
+      }
+
+      case OPCODE_SERVER.PONG: {
+        if (length !== 16) {
+          this.emit('warn', `invalid PONG payload length: ${length}`)
+          return
+        }
+        const clientTs1 = view.getUint32(3, false)
+        const clientTs2 = view.getUint32(7, false)
+        const serverTs1 = view.getUint32(11, false)
+        const serverTs2 = view.getUint32(15, false)
+        this.callbacks.onPong?.(clientTs1, clientTs2, serverTs1, serverTs2)
+        break
+      }
+
+      default:
+        this.emit('warn', `unknown server opcode: 0x${opcode.toString(16).padStart(2, '0')}`)
+    }
   }
 
   /////////////////////////////

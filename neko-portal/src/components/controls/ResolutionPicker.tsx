@@ -50,15 +50,6 @@ export const ResolutionPicker: Component<ResolutionPickerProps> = (props) => {
     setShowDropdown(!showDropdown())
   }
 
-  /**
-   * Close dropdown when clicking outside
-   */
-  const handleClickOutside = (e: MouseEvent) => {
-    if (showDropdown()) {
-      setShowDropdown(false)
-    }
-  }
-
   return (
     <div
       class={`neko-resolution-picker ${props.class || ''}`}

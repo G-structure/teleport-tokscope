@@ -161,7 +161,13 @@ export abstract class BaseClient extends EventEmitter<BaseClientEvents> {
    * Send binary input data over the data channel
    */
   public sendData(event: 'wheel' | 'mousemove', data: { x: number; y: number }): void
-  public sendData(event: 'mousedown' | 'mouseup' | 'keydown' | 'keyup', data: { key: number }): void
+  public sendData(event: 'mousedown' | 'mouseup', data: { key: number }): void
+  public sendData(event: 'keydown' | 'keyup', data: { key: number }): void
+  public sendData(event: 'ping', data: { ts1: number; ts2: number }): void
+  public sendData(
+    event: 'touchbegin' | 'touchupdate' | 'touchend',
+    data: { id: number; x: number; y: number; pressure: number }
+  ): void
   public sendData(event: string, data: any): void {
     if (!this.connected) {
       this.emit('warn', 'attempting to send data while disconnected')
@@ -189,7 +195,6 @@ export abstract class BaseClient extends EventEmitter<BaseClientEvents> {
         payload.setInt16(5, data.y, true)
         break
       case 'keydown':
-      case 'mousedown':
         buffer = new ArrayBuffer(11)
         payload = new DataView(buffer)
         payload.setUint8(0, OPCODE.KEY_DOWN)
@@ -197,12 +202,63 @@ export abstract class BaseClient extends EventEmitter<BaseClientEvents> {
         payload.setBigUint64(3, BigInt(data.key), true)
         break
       case 'keyup':
-      case 'mouseup':
         buffer = new ArrayBuffer(11)
         payload = new DataView(buffer)
         payload.setUint8(0, OPCODE.KEY_UP)
         payload.setUint16(1, 8, true)
         payload.setBigUint64(3, BigInt(data.key), true)
+        break
+      case 'mousedown':
+        buffer = new ArrayBuffer(11)
+        payload = new DataView(buffer)
+        payload.setUint8(0, OPCODE.BTN_DOWN)
+        payload.setUint16(1, 8, true)
+        payload.setBigUint64(3, BigInt(data.key), true)
+        break
+      case 'mouseup':
+        buffer = new ArrayBuffer(11)
+        payload = new DataView(buffer)
+        payload.setUint8(0, OPCODE.BTN_UP)
+        payload.setUint16(1, 8, true)
+        payload.setBigUint64(3, BigInt(data.key), true)
+        break
+      case 'ping':
+        buffer = new ArrayBuffer(11)
+        payload = new DataView(buffer)
+        payload.setUint8(0, OPCODE.PING)
+        payload.setUint16(1, 8, true)
+        payload.setUint32(3, data.ts1, true)
+        payload.setUint32(7, data.ts2, true)
+        break
+      case 'touchbegin':
+        buffer = new ArrayBuffer(16)
+        payload = new DataView(buffer)
+        payload.setUint8(0, OPCODE.TOUCH_BEGIN)
+        payload.setUint16(1, 13, true)
+        payload.setUint32(3, data.id, true)
+        payload.setInt32(7, data.x, true)
+        payload.setInt32(11, data.y, true)
+        payload.setUint8(15, data.pressure)
+        break
+      case 'touchupdate':
+        buffer = new ArrayBuffer(16)
+        payload = new DataView(buffer)
+        payload.setUint8(0, OPCODE.TOUCH_UPDATE)
+        payload.setUint16(1, 13, true)
+        payload.setUint32(3, data.id, true)
+        payload.setInt32(7, data.x, true)
+        payload.setInt32(11, data.y, true)
+        payload.setUint8(15, data.pressure)
+        break
+      case 'touchend':
+        buffer = new ArrayBuffer(16)
+        payload = new DataView(buffer)
+        payload.setUint8(0, OPCODE.TOUCH_END)
+        payload.setUint16(1, 13, true)
+        payload.setUint32(3, data.id, true)
+        payload.setInt32(7, data.x, true)
+        payload.setInt32(11, data.y, true)
+        payload.setUint8(15, data.pressure)
         break
       default:
         this.emit('warn', `unknown data event: ${event}`)
@@ -433,8 +489,11 @@ export abstract class BaseClient extends EventEmitter<BaseClientEvents> {
 
   /**
    * Handle incoming data channel messages
+   * Server sends binary messages with opcodes: CURSOR_POSITION, CURSOR_IMAGE, PONG
    */
   private onData(e: MessageEvent): void {
+    // Pass raw data to subclass for processing
+    // Subclass should parse based on OPCODE_SERVER constants
     this[EVENT.DATA](e.data)
   }
 

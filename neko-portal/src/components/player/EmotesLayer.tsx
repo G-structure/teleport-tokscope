@@ -4,7 +4,7 @@
  * Displays emotes as animated overlays that appear and fade out.
  * Emotes are sent via chat and displayed in random positions with animations.
  */
-import { Component, For, onMount } from 'solid-js'
+import { Component, For } from 'solid-js'
 import { useChatStore } from '../../stores'
 
 export interface EmotesLayerProps {

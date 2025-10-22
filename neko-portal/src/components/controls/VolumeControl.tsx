@@ -112,7 +112,6 @@ export const VolumeControl: Component<VolumeControlProps> = (props) => {
             max="100"
             value={video.state.volume}
             onInput={handleVolumeChange}
-            orient="vertical"
             style={{
               width: '100px',
               height: '6px',

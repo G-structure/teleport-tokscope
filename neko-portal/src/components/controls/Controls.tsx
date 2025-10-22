@@ -18,6 +18,7 @@ import { ResolutionPicker } from './ResolutionPicker'
 
 export interface ControlsProps {
   class?: string
+  style?: Record<string, string | number>
 }
 
 export const Controls: Component<ControlsProps> = (props) => {
@@ -72,6 +73,7 @@ export const Controls: Component<ControlsProps> = (props) => {
         gap: '12px',
         'z-index': 100,
         'pointer-events': 'none',
+        ...(props.style || {}),
       }}
     >
       {/* Left side - Control status and button */}

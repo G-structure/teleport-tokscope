@@ -33,5 +33,30 @@ export type {
   ChatMessage,
 } from './stores'
 
+// Theme exports
+export {
+  ThemeProvider,
+  useTheme,
+  defaultTheme,
+  lightTheme,
+  themeToVars,
+  applyTheme,
+  removeTheme,
+  cssVar,
+  cssVarWithFallback,
+  getThemeVar,
+} from './theme'
+
+export type {
+  NekoTheme,
+  ThemeCSSVars,
+  ThemeMode,
+  ThemeColors,
+  ThemeDimensions,
+  ThemeTypography,
+  ThemeProviderProps,
+  ThemeContextValue,
+} from './theme'
+
 // Component exports
 export * from './components'

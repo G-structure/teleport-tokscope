@@ -10,7 +10,7 @@
  * - Implicit hosting (auto-request control on interaction)
  */
 import { Component, createEffect, onCleanup, onMount, createSignal } from 'solid-js'
-import { useVideoStore, useRemoteStore, useNekoClient, useConnectionStore } from '../../stores'
+import { useVideoStore, useRemoteStore, useNekoClient } from '../../stores'
 import GuacamoleKeyboard from '../../core/utils/guacamole-keyboard'
 import type { GuacamoleKeyboard as IGuacamoleKeyboard } from '../../core/utils/guacamole-keyboard'
 
@@ -42,10 +42,8 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
   const client = useNekoClient()
   const video = useVideoStore()
   const remote = useRemoteStore()
-  const connection = useConnectionStore()
 
   // Local state
-  const [focused, setFocused] = createSignal(false)
   const [wheelThrottle, setWheelThrottle] = createSignal(false)
   const [isMouseDown, setIsMouseDown] = createSignal(false)
   const [lastTextAreaValue, setLastTextAreaValue] = createSignal('')
@@ -170,8 +168,6 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
 
       syncClipboard()
     }
-
-    setFocused(true)
   }
 
   /**
@@ -185,8 +181,6 @@ export const VideoOverlay: Component<VideoOverlayProps> = (props) => {
         scrollLock: e.getModifierState('ScrollLock'),
       })
     }
-
-    setFocused(false)
   }
 
   /**
