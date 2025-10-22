@@ -1,0 +1,56 @@
+{
+  "name": "@teleport/neko-portal",
+  "version": "0.1.0",
+  "description": "SolidJS WebRTC remote desktop client for Neko server with multi-browser dashboard support",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./styles": "./dist/style.css"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "type-check": "tsc --noEmit",
+    "example:simple": "vite examples/simple-player",
+    "example:dashboard": "vite examples/multi-browser-dashboard",
+    "example:app": "vite examples/standalone-app"
+  },
+  "dependencies": {
+    "solid-js": "^1.8.0",
+    "eventemitter3": "^5.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.5",
+    "typescript": "^5.6.2",
+    "vite": "^5.0.0",
+    "vite-plugin-solid": "^2.9.0"
+  },
+  "peerDependencies": {
+    "solid-js": "^1.8.0"
+  },
+  "keywords": [
+    "neko",
+    "webrtc",
+    "remote-desktop",
+    "solidjs",
+    "browser-automation",
+    "multi-viewer"
+  ],
+  "author": "Teleport",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/teleport/neko-portal"
+  }
+}
