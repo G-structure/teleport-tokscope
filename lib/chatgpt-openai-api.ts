@@ -190,6 +190,13 @@ export class ChatGPTOpenAIAPI {
       );
     }
 
+    if (!lastMessage.content) {
+      throw this.createError(
+        'Message content cannot be null or empty',
+        'invalid_request_error'
+      );
+    }
+
     console.log(`   Sending new message`);
 
     // Send message
@@ -235,6 +242,12 @@ export class ChatGPTOpenAIAPI {
     let lastResponse = '';
     for (const msg of newMessages) {
       if (msg.role === 'user') {
+        if (!msg.content) {
+          throw this.createError(
+            'User message content cannot be null or empty',
+            'invalid_request_error'
+          );
+        }
         lastResponse = await client.sendMessage(msg.content);
         // Sync after each message to keep state current
         await client.syncStateFromDOM();
@@ -284,6 +297,13 @@ export class ChatGPTOpenAIAPI {
       );
     }
 
+    if (!divergedMessage.content) {
+      throw this.createError(
+        'Diverged message content cannot be null or empty',
+        'invalid_request_error'
+      );
+    }
+
     console.log(`   Editing user message at position ${divergencePoint}`);
 
     // Get the message at divergence point in the browser
@@ -315,6 +335,12 @@ export class ChatGPTOpenAIAPI {
 
     for (const msg of remainingMessages) {
       if (msg.role === 'user') {
+        if (!msg.content) {
+          throw this.createError(
+            'User message content cannot be null or empty',
+            'invalid_request_error'
+          );
+        }
         lastResponse = await client.sendMessage(msg.content);
         // Sync after each message
         await client.syncStateFromDOM();
@@ -356,6 +382,12 @@ export class ChatGPTOpenAIAPI {
     let lastResponse = '';
     for (const msg of request.messages) {
       if (msg.role === 'user') {
+        if (!msg.content) {
+          throw this.createError(
+            'User message content cannot be null or empty',
+            'invalid_request_error'
+          );
+        }
         lastResponse = await client.sendMessage(msg.content);
         // Sync after each message
         await client.syncStateFromDOM();

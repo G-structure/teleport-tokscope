@@ -186,7 +186,11 @@ export class ConversationMatcher {
       const treeMsg = treeMessages[i];
 
       // Exact match only (role and content must match)
-      if (apiMsg.role === treeMsg.role && apiMsg.content.trim() === treeMsg.content.trim()) {
+      // Treat null content as empty string for comparison
+      const apiContent = (apiMsg.content || '').trim();
+      const treeContent = treeMsg.content.trim();
+
+      if (apiMsg.role === treeMsg.role && apiContent === treeContent) {
         matchedCount++;
       } else {
         // Divergence detected: messages differ at this position
