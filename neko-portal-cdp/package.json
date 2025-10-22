@@ -1,0 +1,67 @@
+{
+  "name": "@teleport/neko-portal-cdp",
+  "version": "1.0.0",
+  "description": "Framework-agnostic CDP core library for browser automation + optional SolidJS adapters. Programmatic browser control with Playwright, network interception, page analysis, and NeuroForge AI integration.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./core": {
+      "import": "./dist/core/index.js",
+      "types": "./dist/core/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "playwright": "^1.40.0"
+  },
+  "optionalDependencies": {
+    "solid-js": "^1.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.5",
+    "playwright": "^1.40.0",
+    "solid-js": "^1.8.0",
+    "typescript": "^5.6.2",
+    "vite": "^5.0.0",
+    "vite-plugin-solid": "^2.9.0"
+  },
+  "keywords": [
+    "cdp",
+    "chrome-devtools-protocol",
+    "browser-automation",
+    "playwright",
+    "neko",
+    "webrtc",
+    "solidjs",
+    "network-interception",
+    "action-graph",
+    "page-analysis",
+    "session-management",
+    "coordinate-mapping",
+    "neuroforge",
+    "ai-automation",
+    "framework-agnostic"
+  ],
+  "author": "Teleport",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/teleport/neko-portal"
+  }
+}
