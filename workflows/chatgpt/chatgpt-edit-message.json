@@ -1,0 +1,90 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Edit Message",
+    "description": "Edit a user message (regenerates all subsequent responses)",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "edit", "message"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/message/edit/:messageId",
+    "method": "PUT",
+    "pathParams": [{ "name": "messageId", "type": "string", "required": true }],
+    "bodyParams": [
+      { "name": "newText", "type": "string", "required": true },
+      { "name": "shouldSend", "type": "boolean", "required": false, "default": true, "description": "If true, sends edit (regenerates responses). If false, cancels." }
+    ],
+    "responses": { "200": { "description": "Message edited successfully" } },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"] },
+  "limits": { "maxActions": 30, "maxDuration": 120000 },
+  "actions": [
+    {
+      "id": "hover-message",
+      "type": "hover",
+      "selector": "[data-message-id='$messageId']",
+      "description": "Hover to reveal edit button"
+    },
+    {
+      "id": "click-edit",
+      "type": "click",
+      "selector": "button[aria-label='Edit message']",
+      "params": { "force": true },
+      "dependencies": ["hover-message"],
+      "description": "Click edit button"
+    },
+    {
+      "id": "wait-for-textarea",
+      "type": "wait",
+      "params": { "duration": 1000 },
+      "dependencies": ["click-edit"]
+    },
+    {
+      "id": "fill-new-text",
+      "type": "fill",
+      "selector": "textarea",
+      "params": { "value": "$newText", "force": true },
+      "dependencies": ["wait-for-textarea"],
+      "description": "Fill new message text"
+    },
+    {
+      "id": "check-should-send",
+      "type": "conditional",
+      "params": {
+        "condition": {
+          "operator": "equals",
+          "left": { "type": "variable", "name": "shouldSend" },
+          "right": { "type": "literal", "value": true }
+        },
+        "thenActions": ["click-send", "wait-for-response"],
+        "elseActions": ["click-cancel"]
+      },
+      "dependencies": ["fill-new-text"]
+    },
+    {
+      "id": "click-send",
+      "type": "click",
+      "selector": "button:has-text('Send')",
+      "description": "Send edited message"
+    },
+    {
+      "id": "wait-for-response",
+      "type": "wait-selector",
+      "selector": "[data-testid='send-button']:not([disabled])",
+      "params": { "state": "visible", "timeout": 120000 },
+      "dependencies": ["click-send"],
+      "description": "Wait for response to complete"
+    },
+    {
+      "id": "click-cancel",
+      "type": "click",
+      "selector": "button:has-text('Cancel')",
+      "description": "Cancel edit"
+    }
+  ],
+  "outputs": {
+    "success": { "source": "check-should-send", "transform": { "type": "constant", "value": true } }
+  }
+}

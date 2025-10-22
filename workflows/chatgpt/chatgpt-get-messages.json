@@ -1,0 +1,71 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Get All Messages",
+    "description": "Get all messages in the current conversation with metadata",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "messages", "extraction"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/messages",
+    "method": "GET",
+    "pathParams": [
+      { "name": "conversationId", "type": "string", "required": false, "description": "Conversation UUID (optional, uses current if not provided)" }
+    ],
+    "responses": {
+      "200": {
+        "description": "Messages extracted successfully",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "messages": { "type": "array" },
+                "count": { "type": "integer" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": { "required": true }
+  },
+  "capabilities": {
+    "allowedDomains": ["chatgpt.com"],
+    "maxNetworkRequests": 5
+  },
+  "limits": { "maxActions": 10, "maxDuration": 15000 },
+  "actions": [
+    {
+      "id": "wait-for-messages",
+      "type": "wait-selector",
+      "selector": "[data-message-author-role]",
+      "params": { "state": "visible", "timeout": 10000 },
+      "description": "Wait for messages to load"
+    },
+    {
+      "id": "extract-messages",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-author-role]",
+        "multiple": true,
+        "fields": {
+          "messageId": { "source": "data", "attribute": "data-message-id", "default": "" },
+          "turnId": { "source": "data", "attribute": "data-turn-id", "default": null },
+          "role": { "source": "data", "attribute": "data-message-author-role" },
+          "index": { "source": "constant", "value": "{{index}}" },
+          "content": { "source": "text", "transform": { "trim": true } }
+        }
+      },
+      "dependencies": ["wait-for-messages"],
+      "description": "Extract all messages with metadata"
+    }
+  ],
+  "outputs": {
+    "messages": { "source": "extract-messages" },
+    "count": { "source": "extract-messages", "transform": { "type": "jmespath", "query": "length(@)" } }
+  }
+}

@@ -1525,7 +1525,7 @@ console.log('Data patterns:', structure.custom['data-patterns'])
 
 ### Pattern 1: Domain-Specific Client Library
 
-Build specialized clients like `ChatGPTAutomationClient` or `BrowserAutomationClient`:
+Build specialized clients like `ChatGPTAutomationClient` or `TikTokAutomationClient`:
 
 ```typescript
 import { BrowserSession } from '@teleport/cdp-core'
@@ -2065,10 +2065,10 @@ describe('BrowserSession Integration', () => {
 ### Before: Framework-Coupled
 
 ```typescript
-// lib/browser-automation-client.ts (old)
+// lib/tiktok-automation-client.ts (old)
 import { createSignal } from 'solid-js'
 
-export class BrowserAutomationClient {
+export class TikTokAutomationClient {
   private [page, setPage] = createSignal<Page>()
 
   async initialize() {
@@ -2092,10 +2092,10 @@ export class BrowserAutomationClient {
 ### After: Framework-Agnostic
 
 ```typescript
-// lib/browser-automation-client.ts (new)
+// lib/tiktok-automation-client.ts (new)
 import { BrowserSession } from '@teleport/cdp-core'
 
-export class BrowserAutomationClient {
+export class TikTokAutomationClient {
   private session: BrowserSession
 
   constructor() {

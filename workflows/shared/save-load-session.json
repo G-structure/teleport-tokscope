@@ -1,0 +1,62 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "Save/Load Browser Session",
+    "description": "Save or load browser session data (cookies, localStorage, sessionStorage)",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["session", "cookies", "storage"]
+  },
+  "api": {
+    "endpoint": "/api/session/save",
+    "method": "POST",
+    "bodyParams": [
+      { "name": "domain", "type": "string", "required": false, "description": "Domain to filter cookies" }
+    ],
+    "responses": { "200": { "description": "Session data saved" } },
+    "auth": { "required": false }
+  },
+  "capabilities": {
+    "allowedDomains": ["*"],
+    "canAccessSession": true
+  },
+  "limits": { "maxActions": 10, "maxDuration": 10000 },
+  "actions": [
+    {
+      "id": "extract-cookies",
+      "type": "extract-cookies",
+      "params": { "domain": "$domain" },
+      "description": "Extract all cookies"
+    },
+    {
+      "id": "extract-local-storage",
+      "type": "extract-local-storage",
+      "params": {},
+      "dependencies": ["extract-cookies"],
+      "description": "Extract localStorage data"
+    },
+    {
+      "id": "extract-session-storage",
+      "type": "extract-session-storage",
+      "params": {},
+      "dependencies": ["extract-local-storage"],
+      "description": "Extract sessionStorage data"
+    },
+    {
+      "id": "extract-user-agent",
+      "type": "extract-user-agent",
+      "params": {},
+      "dependencies": ["extract-session-storage"],
+      "description": "Extract user agent"
+    }
+  ],
+  "outputs": {
+    "sessionData": {
+      "source": "extract-user-agent",
+      "transform": {
+        "type": "jmespath",
+        "query": "{cookies: @.cookies, localStorage: @.localStorage, sessionStorage: @.sessionStorage, userAgent: @.userAgent, timestamp: '{{timestamp}}'}"
+      }
+    }
+  }
+}

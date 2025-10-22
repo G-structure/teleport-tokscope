@@ -37,7 +37,7 @@ interface Options {
   cdpUrl?: string;
 }
 
-class BrowserAutomationClient {
+class TikTokAutomationClient {
   private sessionData: SessionData;
   private browser: Browser | null = null;
   private page: Page | null = null;
@@ -380,10 +380,10 @@ class BrowserAutomationClient {
 
     await page.waitForTimeout(3000);
 
-    const userData = await BrowserAutomationClient.extractUserData(page);
+    const userData = await TikTokAutomationClient.extractUserData(page);
     const cookies = await page.context().cookies();
-    const tokens = BrowserAutomationClient.extractTokensFromCookies(cookies);
-    const deviceIds = BrowserAutomationClient.generateDeviceIds(userData.sec_user_id || '');
+    const tokens = TikTokAutomationClient.extractTokensFromCookies(cookies);
+    const deviceIds = TikTokAutomationClient.generateDeviceIds(userData.sec_user_id || '');
 
     return {
       user: userData,
@@ -402,4 +402,4 @@ class BrowserAutomationClient {
   }
 }
 
-export = BrowserAutomationClient;
+export = TikTokAutomationClient;

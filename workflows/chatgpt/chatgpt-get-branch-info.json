@@ -1,0 +1,88 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Get Branch Info",
+    "description": "Get branch information for a specific message (current branch, total branches, navigation buttons)",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "branches", "navigation"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/message/branch-info/:messageId",
+    "method": "GET",
+    "pathParams": [
+      { "name": "messageId", "type": "string", "required": true, "description": "Message ID to get branch info for" }
+    ],
+    "responses": {
+      "200": {
+        "description": "Branch info retrieved",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "current": { "type": "integer" },
+                "total": { "type": "integer" },
+                "hasPrevious": { "type": "boolean" },
+                "hasNext": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"], "maxNetworkRequests": 5 },
+  "limits": { "maxActions": 15, "maxDuration": 10000 },
+  "actions": [
+    {
+      "id": "find-message-element",
+      "type": "wait-selector",
+      "selector": "[data-message-id='$messageId']",
+      "params": { "state": "visible", "timeout": 5000 },
+      "description": "Find the message element"
+    },
+    {
+      "id": "extract-branch-info",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-id='$messageId']",
+        "multiple": false,
+        "fields": {
+          "branchText": {
+            "source": "parent",
+            "maxDepth": 10,
+            "find": { "textMatch": "\\d+\\s*/\\s*\\d+", "extractType": "text" },
+            "default": "1 / 1"
+          },
+          "hasPreviousButton": {
+            "source": "parent",
+            "maxDepth": 10,
+            "find": { "selector": "button[aria-label*='Previous response']", "extractType": "exists" },
+            "default": false
+          },
+          "hasNextButton": {
+            "source": "parent",
+            "maxDepth": 10,
+            "find": { "selector": "button[aria-label*='Next response']", "extractType": "exists" },
+            "default": false
+          }
+        }
+      },
+      "dependencies": ["find-message-element"],
+      "description": "Extract branch counter and navigation buttons"
+    }
+  ],
+  "outputs": {
+    "branchInfo": {
+      "source": "extract-branch-info",
+      "transform": {
+        "type": "jmespath",
+        "query": "{current: branchText | split(' / ', @) | [0] | to_number(@), total: branchText | split(' / ', @) | [1] | to_number(@), hasPrevious: hasPreviousButton, hasNext: hasNextButton}"
+      }
+    }
+  }
+}

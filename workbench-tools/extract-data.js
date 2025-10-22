@@ -26,7 +26,7 @@ async function testDataExtraction(testMode = 'all') {
 
     console.log(`📍 Testing data extraction on: ${page.url()}`);
 
-    // Test the same extraction logic used in browser-automation-client.js
+    // Test the same extraction logic used in tiktok-automation-client.ts
     const extractionResult = await page.evaluate(() => {
       const info = {
         id: null,

@@ -159,7 +159,7 @@ node workbench.js test "video"                    # Test video elements
 ### 4. Develop Extraction Logic
 ```bash
 node workbench.js extract --debug  # Test current extraction
-# Edit lib/browser-automation-client.js
+# Edit lib/tiktok-automation-client.js
 node workbench.js extract --debug  # Test again
 ```
 

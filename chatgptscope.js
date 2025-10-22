@@ -24,6 +24,7 @@ const yargs = require('yargs/yargs');
 const { hideBin } = require('yargs/helpers');
 const readline = require('readline');
 const ChatGPTAutomationClient = require('./dist/lib/chatgpt-automation-client');
+const ChatGPTSession = require('./dist/lib/session/chatgpt');
 
 const OUTPUT_DIR = path.join(__dirname, 'output', 'chatgpt');
 const CONVERSATIONS_DIR = path.join(OUTPUT_DIR, 'conversations');
@@ -36,33 +37,12 @@ async function ensureDirectories() {
 
 // Find most recent session
 async function loadSession() {
-  try {
-    const files = await fs.readdir(SESSION_DIR);
-    const sessionFiles = files
-      .filter(f => f.startsWith('chatgpt-auth-') && f.endsWith('.json'))
-      .sort()
-      .reverse();
-
-    if (sessionFiles.length > 0) {
-      const sessionPath = path.join(SESSION_DIR, sessionFiles[0]);
-      const content = await fs.readFile(sessionPath, 'utf8');
-      return JSON.parse(content);
-    }
-    return null;
-  } catch (err) {
-    return null;
-  }
+  return await ChatGPTSession.loadSession(undefined, SESSION_DIR);
 }
 
 // Save session
 async function saveSession(sessionData) {
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const filename = `chatgpt-auth-${timestamp}.json`;
-  const filepath = path.join(SESSION_DIR, filename);
-
-  sessionData.timestamp = new Date().toISOString();
-  await fs.writeFile(filepath, JSON.stringify(sessionData, null, 2));
-
+  const filepath = await ChatGPTSession.saveSession(sessionData, SESSION_DIR);
   console.log(`✅ Session saved to: ${filepath}`);
   return filepath;
 }
@@ -92,55 +72,13 @@ async function authenticateWithPassword(email, password) {
   const page = pages[0] || await context.newPage();
 
   try {
-    console.log('🌐 Navigating to ChatGPT...');
-    await page.goto('https://chatgpt.com/', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2000);
+    const sessionData = await ChatGPTSession.performFullAuth(page, email, password);
 
-    console.log('🔍 Clicking login button...');
-    await page.click('button[data-testid="login-button"]');
-    await page.waitForTimeout(2000);
-
-    console.log('📧 Entering email...');
-    await page.fill('input[name="email"]', email);
-    await page.waitForTimeout(500);
-
-    console.log('🖱️  Clicking Continue...');
-    await page.click('button[type="submit"]:has-text("Continue")');
-    await page.waitForTimeout(2000);
-
-    console.log('🔐 Entering password...');
-    await page.fill('input[name="current-password"]', password);
-    await page.waitForTimeout(500);
-
-    console.log('🖱️  Submitting login...');
-    await page.click('button[type="submit"]');
-    await page.waitForTimeout(5000);
-
-    // Check if logged in
-    const isLoggedIn = await page.evaluate(() => {
-      return !window.location.href.includes('/auth/') &&
-             document.querySelector('div#prompt-textarea') !== null;
-    });
-
-    if (isLoggedIn) {
-      console.log('\n✅ Login successful!');
-
-      const cookies = await context.cookies();
-      const sessionData = {
-        user: { email },
-        cookies,
-        timestamp: new Date().toISOString()
-      };
-
-      await saveSession(sessionData);
-      console.log('   Session saved');
-      console.log('\nNext steps:');
-      console.log('  node chatgptscope.js chat              # Start interactive chat');
-      console.log('  node chatgptscope.js send "message"    # Send a message');
-
-    } else {
-      console.log('\n❌ Login failed. Current URL:', page.url());
-    }
+    await saveSession(sessionData);
+    console.log('   Session saved');
+    console.log('\nNext steps:');
+    console.log('  node chatgptscope.js chat              # Start interactive chat');
+    console.log('  node chatgptscope.js send "message"    # Send a message');
 
     await browser.close();
   } catch (error) {
@@ -220,7 +158,7 @@ async function authenticate() {
     });
 
     console.log('\n🔍 Extracting session data...');
-    const sessionData = await ChatGPTAutomationClient.extractAuthData(page);
+    const sessionData = await ChatGPTSession.extractAuthData(page);
 
     if (sessionData.cookies && sessionData.cookies.length > 0) {
       await saveSession(sessionData);

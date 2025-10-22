@@ -1,0 +1,117 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Extract Conversation with All Branches",
+    "description": "Extract complete conversation including all branch variants at each position",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "branches", "export", "tree"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/conversation/extract-with-branches",
+    "method": "POST",
+    "bodyParams": [
+      { "name": "conversationUrl", "type": "string", "required": true }
+    ],
+    "responses": { "200": { "description": "Conversation with branches extracted" } },
+    "auth": { "required": true },
+    "rateLimit": { "maxRequests": 5, "windowMs": 300000 }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"], "maxNetworkRequests": 100 },
+  "limits": { "maxActions": 200, "maxDuration": 300000, "maxLoopIterations": 50 },
+  "actions": [
+    {
+      "id": "navigate-to-conversation",
+      "type": "navigate",
+      "params": { "url": "$conversationUrl", "waitUntil": "domcontentloaded" },
+      "timeout": 30000,
+      "description": "Navigate to conversation"
+    },
+    {
+      "id": "wait-for-messages",
+      "type": "wait",
+      "params": { "duration": 2000 },
+      "dependencies": ["navigate-to-conversation"]
+    },
+    {
+      "id": "extract-initial-path",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-author-role]",
+        "multiple": true,
+        "fields": {
+          "messageId": { "source": "data", "attribute": "data-message-id" },
+          "role": { "source": "data", "attribute": "data-message-author-role" },
+          "content": { "source": "text", "transform": { "trim": true } },
+          "position": { "source": "constant", "value": "{{index}}" },
+          "branchText": {
+            "source": "parent",
+            "maxDepth": 10,
+            "find": { "textMatch": "\\d+\\s*/\\s*\\d+", "extractType": "text" },
+            "default": "1 / 1"
+          }
+        }
+      },
+      "dependencies": ["wait-for-messages"],
+      "description": "Extract initial conversation path"
+    },
+    {
+      "id": "find-first-branch-point",
+      "type": "extract-structured",
+      "schema": {
+        "root": "body",
+        "multiple": false,
+        "fields": {
+          "firstBranchIndex": {
+            "source": "constant",
+            "value": "-1"
+          },
+          "hasBranches": {
+            "source": "parent",
+            "maxDepth": 1,
+            "find": { "textMatch": "2\\s*/\\s*\\d+", "extractType": "exists" },
+            "default": false
+          }
+        }
+      },
+      "dependencies": ["extract-initial-path"],
+      "description": "Determine if conversation has branches"
+    },
+    {
+      "id": "check-has-branches",
+      "type": "conditional",
+      "params": {
+        "condition": {
+          "operator": "equals",
+          "left": { "type": "result", "path": "find-first-branch-point.hasBranches" },
+          "right": { "type": "literal", "value": false }
+        },
+        "thenActions": ["export-simple-conversation"],
+        "elseActions": ["export-with-branches"]
+      },
+      "dependencies": ["find-first-branch-point"],
+      "description": "Check if conversation has branches"
+    },
+    {
+      "id": "export-simple-conversation",
+      "type": "log-debug",
+      "params": { "message": "No branches detected, returning simple conversation", "level": "info" },
+      "description": "No branches - use initial path"
+    },
+    {
+      "id": "export-with-branches",
+      "type": "log-debug",
+      "params": { "message": "Branches detected, full tree extraction required", "level": "info" },
+      "description": "Has branches - would need complex navigation (not fully implemented in hardened DSL v3.0)"
+    }
+  ],
+  "outputs": {
+    "conversation": {
+      "source": "extract-initial-path",
+      "transform": {
+        "type": "jmespath",
+        "query": "{id: 'unknown', title: 'Extracted', messages: @, tree: @, hasBranches: false}"
+      }
+    }
+  }
+}

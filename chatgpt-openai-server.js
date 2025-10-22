@@ -25,6 +25,7 @@ const { hideBin } = require('yargs/helpers');
 
 const ChatGPTOpenAIAPI = require('./dist/lib/chatgpt-openai-api').default;
 const RequestQueue = require('./dist/lib/request-queue').default;
+const ChatGPTSession = require('./dist/lib/session/chatgpt');
 
 const SESSION_DIR = path.join(__dirname, 'output');
 
@@ -52,17 +53,15 @@ const argv = yargs(hideBin(process.argv))
 // Load most recent ChatGPT session
 async function loadSession() {
   try {
-    const files = await fs.readdir(SESSION_DIR);
-    const sessionFiles = files
-      .filter(f => f.startsWith('chatgpt-auth-') && f.endsWith('.json'))
-      .sort()
-      .reverse();
+    const sessionData = await ChatGPTSession.loadSession(undefined, SESSION_DIR);
 
-    if (sessionFiles.length > 0) {
-      const sessionPath = path.join(SESSION_DIR, sessionFiles[0]);
-      const content = await fs.readFile(sessionPath, 'utf8');
-      console.log(`📂 Loaded session: ${sessionFiles[0]}`);
-      return JSON.parse(content);
+    if (sessionData) {
+      // Find the session filename for logging
+      const sessionPath = await ChatGPTSession.findRecentSession(SESSION_DIR);
+      if (sessionPath) {
+        console.log(`📂 Loaded session: ${path.basename(sessionPath)}`);
+      }
+      return sessionData;
     }
 
     console.warn('⚠️  No session found. Run: node chatgptscope.js auth');

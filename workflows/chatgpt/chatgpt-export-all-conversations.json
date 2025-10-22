@@ -1,0 +1,102 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Export All Conversations",
+    "description": "Export all conversations from sidebar (uses sub-workflows)",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "export", "bulk"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/conversations/export-all",
+    "method": "POST",
+    "bodyParams": [
+      { "name": "maxConversations", "type": "integer", "required": false, "default": 100, "description": "Maximum conversations to export" }
+    ],
+    "responses": { "200": { "description": "All conversations exported" } },
+    "auth": { "required": true },
+    "rateLimit": { "maxRequests": 1, "windowMs": 600000, "message": "Export all is rate limited to once per 10 minutes" }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"], "maxNetworkRequests": 1000 },
+  "limits": { "maxActions": 500, "maxDuration": 600000, "maxLoopIterations": 100 },
+  "actions": [
+    {
+      "id": "navigate-to-chatgpt",
+      "type": "navigate",
+      "params": { "url": "https://chatgpt.com/", "waitUntil": "domcontentloaded" },
+      "timeout": 30000,
+      "description": "Navigate to ChatGPT homepage"
+    },
+    {
+      "id": "wait-for-sidebar",
+      "type": "wait",
+      "params": { "duration": 2000 },
+      "dependencies": ["navigate-to-chatgpt"]
+    },
+    {
+      "id": "extract-conversation-list",
+      "type": "extract-structured",
+      "schema": {
+        "root": "a[href^='/c/']",
+        "multiple": true,
+        "fields": {
+          "id": { "source": "attribute", "attribute": "href", "transform": { "replace": ["/c/", ""] } },
+          "title": { "source": "text", "transform": { "trim": true }, "default": "Untitled" },
+          "url": { "source": "attribute", "attribute": "href", "transform": { "prefix": "https://chatgpt.com" } }
+        },
+        "deduplicate": "id",
+        "limit": "$maxConversations"
+      },
+      "dependencies": ["wait-for-sidebar"],
+      "description": "Get list of all conversations"
+    },
+    {
+      "id": "export-loop",
+      "type": "loop",
+      "params": {
+        "count": "$conversationList.length",
+        "actions": ["navigate-to-conversation", "wait-for-load", "extract-conversation", "delay-between-exports"]
+      },
+      "dependencies": ["extract-conversation-list"],
+      "description": "Loop through and export each conversation"
+    },
+    {
+      "id": "navigate-to-conversation",
+      "type": "navigate",
+      "params": { "url": "$conversationList[$loopIndex].url", "waitUntil": "domcontentloaded" },
+      "timeout": 30000,
+      "description": "Navigate to conversation"
+    },
+    {
+      "id": "wait-for-load",
+      "type": "wait",
+      "params": { "duration": 1000 },
+      "dependencies": ["navigate-to-conversation"]
+    },
+    {
+      "id": "extract-conversation",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-author-role]",
+        "multiple": true,
+        "fields": {
+          "role": { "source": "data", "attribute": "data-message-author-role" },
+          "content": { "source": "text", "transform": { "trim": true } }
+        }
+      },
+      "dependencies": ["wait-for-load"],
+      "description": "Extract conversation messages"
+    },
+    {
+      "id": "delay-between-exports",
+      "type": "wait",
+      "params": { "duration": 1000 },
+      "dependencies": ["extract-conversation"],
+      "description": "Delay between conversations"
+    }
+  ],
+  "outputs": {
+    "conversations": { "source": "export-loop", "transform": { "type": "jmespath", "query": "@" } },
+    "totalExported": { "source": "extract-conversation-list", "transform": { "type": "jmespath", "query": "length(@)" } }
+  }
+}

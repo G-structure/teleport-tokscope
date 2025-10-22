@@ -17,7 +17,7 @@
 const express = require('express');
 const fs = require('fs').promises;
 const path = require('path');
-const BrowserAutomationClient = require('../dist/lib/browser-automation-client');
+const TikTokAutomationClient = require('../dist/lib/tiktok-automation-client');
 
 const app = express();
 app.use(express.json());
@@ -60,7 +60,7 @@ async function sampleTimeline(count = 10) {
 
   console.log(`📱 Sampling ${count} videos (${isAuthenticated ? 'authenticated' : 'logged-out'})...`);
 
-  const browserClient = new BrowserAutomationClient(currentSession, {
+  const browserClient = new TikTokAutomationClient(currentSession, {
     reuseContainer: true,
     cdpUrl: CDP_URL
   });

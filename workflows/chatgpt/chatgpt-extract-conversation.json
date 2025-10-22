@@ -1,0 +1,71 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Extract Conversation",
+    "description": "Extract full conversation data from a specific URL",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "export", "extraction"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/conversation/extract",
+    "method": "POST",
+    "bodyParams": [
+      { "name": "conversationUrl", "type": "string", "required": true, "description": "Full URL to conversation (e.g., https://chatgpt.com/c/uuid)" }
+    ],
+    "responses": { "200": { "description": "Conversation extracted" } },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"] },
+  "limits": { "maxActions": 20, "maxDuration": 30000 },
+  "actions": [
+    {
+      "id": "navigate-to-conversation",
+      "type": "navigate",
+      "params": { "url": "$conversationUrl", "waitUntil": "domcontentloaded" },
+      "timeout": 30000,
+      "description": "Navigate to conversation URL"
+    },
+    {
+      "id": "wait-for-messages",
+      "type": "wait",
+      "params": { "duration": 2000 },
+      "dependencies": ["navigate-to-conversation"]
+    },
+    {
+      "id": "extract-messages",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-author-role]",
+        "multiple": true,
+        "fields": {
+          "role": { "source": "data", "attribute": "data-message-author-role" },
+          "content": { "source": "text", "transform": { "trim": true } },
+          "timestamp": { "source": "constant", "value": "{{timestamp}}" }
+        }
+      },
+      "dependencies": ["wait-for-messages"],
+      "description": "Extract all messages"
+    },
+    {
+      "id": "extract-metadata",
+      "type": "extract-structured",
+      "schema": {
+        "root": "body",
+        "multiple": false,
+        "fields": {
+          "title": { "source": "text", "selector": "title", "transform": { "replace": [" \\| ChatGPT", ""], "trim": true }, "default": "Untitled" },
+          "id": { "source": "global", "path": "window.location.pathname", "transform": { "replace": ["/c/", ""] } }
+        }
+      },
+      "dependencies": ["extract-messages"],
+      "description": "Extract conversation metadata"
+    }
+  ],
+  "outputs": {
+    "conversation": {
+      "source": "extract-metadata",
+      "transform": { "type": "jmespath", "query": "{id: id, title: title, messages: @, created_at: '{{timestamp}}', updated_at: '{{timestamp}}'}" }
+    }
+  }
+}

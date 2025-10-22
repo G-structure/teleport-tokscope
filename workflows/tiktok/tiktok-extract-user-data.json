@@ -1,0 +1,181 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "TikTok Extract User Data",
+    "description": "Extract current user profile data from TikTok page using multiple fallback strategies",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["tiktok", "user-data", "extraction", "authentication"]
+  },
+  "api": {
+    "endpoint": "/api/tiktok/extract-user/:sessionId",
+    "method": "GET",
+    "pathParams": [
+      {
+        "name": "sessionId",
+        "type": "string",
+        "required": true,
+        "description": "TikTok session ID"
+      }
+    ],
+    "responses": {
+      "200": {
+        "description": "Successfully extracted user data",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "sec_user_id": { "type": "string" },
+                "username": { "type": "string" },
+                "nickname": { "type": "string" },
+                "uid": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "required": true,
+      "type": "session"
+    },
+    "rateLimit": {
+      "maxRequests": 20,
+      "windowMs": 60000
+    }
+  },
+  "capabilities": {
+    "allowedDomains": ["tiktok.com", "www.tiktok.com"],
+    "allowedGlobals": [
+      "window.SIGI_STATE",
+      "window.__UNIVERSAL_DATA_FOR_REHYDRATION__"
+    ],
+    "maxNetworkRequests": 5,
+    "canSaveFiles": false,
+    "canAccessSession": true
+  },
+  "limits": {
+    "maxActions": 20,
+    "maxDuration": 30000,
+    "maxLoopIterations": 1
+  },
+  "actions": [
+    {
+      "id": "navigate-to-profile",
+      "type": "navigate",
+      "params": {
+        "url": "https://www.tiktok.com/profile",
+        "waitUntil": "domcontentloaded"
+      },
+      "timeout": 30000,
+      "required": true,
+      "description": "Navigate to TikTok profile page"
+    },
+    {
+      "id": "wait-for-page-load",
+      "type": "wait",
+      "params": {
+        "duration": 3000
+      },
+      "dependencies": ["navigate-to-profile"],
+      "description": "Wait for page JavaScript to initialize"
+    },
+    {
+      "id": "extract-user-data",
+      "type": "extract-structured",
+      "schema": {
+        "root": "body",
+        "multiple": false,
+        "fields": {
+          "sec_user_id": {
+            "source": "fallback",
+            "strategies": [
+              {
+                "source": "global",
+                "path": "window.SIGI_STATE.UserModule.currentUser.id"
+              },
+              {
+                "source": "json-script",
+                "selector": "#__UNIVERSAL_DATA_FOR_REHYDRATION__",
+                "path": "__DEFAULT_SCOPE__"
+              }
+            ],
+            "default": null
+          },
+          "username": {
+            "source": "fallback",
+            "strategies": [
+              {
+                "source": "global",
+                "path": "window.SIGI_STATE.UserModule.currentUser.uniqueId"
+              },
+              {
+                "source": "json-script",
+                "selector": "#__UNIVERSAL_DATA_FOR_REHYDRATION__",
+                "path": "__DEFAULT_SCOPE__"
+              }
+            ],
+            "default": null
+          },
+          "nickname": {
+            "source": "fallback",
+            "strategies": [
+              {
+                "source": "global",
+                "path": "window.SIGI_STATE.UserModule.currentUser.nickname"
+              },
+              {
+                "source": "json-script",
+                "selector": "#__UNIVERSAL_DATA_FOR_REHYDRATION__",
+                "path": "__DEFAULT_SCOPE__"
+              }
+            ],
+            "default": null
+          },
+          "uid": {
+            "source": "fallback",
+            "strategies": [
+              {
+                "source": "global",
+                "path": "window.SIGI_STATE.UserModule.currentUser.uid"
+              },
+              {
+                "source": "global",
+                "path": "window.SIGI_STATE.UserModule.currentUser.id"
+              }
+            ],
+            "default": null
+          }
+        }
+      },
+      "dependencies": ["wait-for-page-load"],
+      "required": true,
+      "description": "Extract user data using multiple fallback strategies"
+    },
+    {
+      "id": "extract-user-agent",
+      "type": "extract-user-agent",
+      "params": {},
+      "dependencies": ["extract-user-data"],
+      "description": "Extract browser user agent string"
+    }
+  ],
+  "outputs": {
+    "userData": {
+      "source": "extract-user-data"
+    },
+    "userAgent": {
+      "source": "extract-user-agent"
+    },
+    "extractionMethod": {
+      "source": "extract-user-data",
+      "transform": {
+        "type": "constant",
+        "value": "hardened-dsl-workflow"
+      }
+    }
+  }
+}

@@ -76,7 +76,7 @@ This document explains the core dependencies and how they work together to enabl
 - Intercepts API responses to capture video data
 - Manages cookies and session state
 
-**Key class:** `BrowserAutomationClient` in `lib/browser-automation-client.ts`
+**Key class:** `TikTokAutomationClient` in `lib/tiktok-automation-client.ts`
 
 **Why both Neko and Playwright?**
 - Neko provides the **visual browser** (WebRTC viewer for debugging)
@@ -120,7 +120,7 @@ Playwright <--CDP:9223--> socat proxy <--9222--> Chromium (127.0.0.1 only)
 5. **You can watch this in real-time** by opening http://localhost:8080
 6. User scans QR with TikTok app
 7. Playwright detects login completion (checks for session cookies)
-8. `BrowserAutomationClient.extractAuthData()` saves session
+8. `TikTokAutomationClient.extractAuthData()` saves session
 
 ### Sampling Flow
 
@@ -179,7 +179,7 @@ See `enclave.md` for complete enclave architecture.
 
 ## Key Files
 
-- `lib/browser-automation-client.ts` - Playwright automation wrapper
+- `lib/tiktok-automation-client.ts` - TikTok Playwright automation wrapper
 - `lib/qr-extractor.ts` - QR code extraction from pages
 - `docker-compose.yml` - Development browser container
 - `docker-compose-audit.yml` - Enclave containers
@@ -210,7 +210,7 @@ See `enclave.md` for complete enclave architecture.
 
 **"Session extraction fails"**
 - Open Neko viewer to see what page TikTok actually loaded
-- TikTok's DOM structure may have changed - update extraction methods in `BrowserAutomationClient.extractUserData()`
+- TikTok's DOM structure may have changed - update extraction methods in `TikTokAutomationClient.extractUserData()`
 
 ## Learn More
 

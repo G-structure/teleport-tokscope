@@ -24,7 +24,8 @@ const fs = require('fs').promises;
 const path = require('path');
 const yargs = require('yargs/yargs');
 const { hideBin } = require('yargs/helpers');
-const BrowserAutomationClient = require('./dist/lib/browser-automation-client');
+const TikTokAutomationClient = require('./dist/lib/tiktok-automation-client');
+const TikTokSession = require('./dist/lib/session/tiktok');
 
 const OUTPUT_DIR = path.join(__dirname, 'output', 'nooscope');
 const PUBLIC_DIR = path.join(OUTPUT_DIR, 'public-foryou');
@@ -41,22 +42,7 @@ async function ensureDirectories() {
 
 // Find most recent session
 async function loadSession() {
-  try {
-    const files = await fs.readdir(SESSION_DIR);
-    const sessionFiles = files
-      .filter(f => f.startsWith('tiktok-auth-') && f.endsWith('.json'))
-      .sort()
-      .reverse();
-
-    if (sessionFiles.length > 0) {
-      const sessionPath = path.join(SESSION_DIR, sessionFiles[0]);
-      const content = await fs.readFile(sessionPath, 'utf8');
-      return JSON.parse(content);
-    }
-    return null;
-  } catch (err) {
-    return null;
-  }
+  return await TikTokSession.loadSession(undefined, SESSION_DIR);
 }
 
 // Sample For You feed
@@ -68,7 +54,7 @@ async function sampleForYou(authenticated = false) {
   console.log(`\n📱 Sampling ${type} For You feed...`);
   console.log(`   Mode: ${authenticated ? '🔐 Authenticated' : '🌍 Public'}`);
 
-  const client = new BrowserAutomationClient(session, {
+  const client = new TikTokAutomationClient(session, {
     reuseContainer: true,
     cdpUrl: 'http://localhost:9223'
   });
@@ -131,7 +117,7 @@ async function sampleWatchHistory() {
   console.log(`\n📜 Collecting watch history...`);
   console.log(`   User: @${session.user.username}`);
 
-  const client = new BrowserAutomationClient(session, {
+  const client = new TikTokAutomationClient(session, {
     reuseContainer: true,
     cdpUrl: 'http://localhost:9223'
   });

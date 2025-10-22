@@ -9,7 +9,7 @@
 
 ## Executive Summary
 
-**Verdict: NO** - The current hardened DSL specification **cannot express all existing automations** in `lib/browser-automation-client.ts` and `lib/chatgpt-automation-client.ts`.
+**Verdict: NO** - The current hardened DSL specification **cannot express all existing automations** in `lib/tiktok-automation-client.ts` and `lib/chatgpt-automation-client.ts`.
 
 **Critical Issue:** Both automation clients heavily rely on `page.evaluate()` to execute arbitrary JavaScript for:
 1. Extracting data from JavaScript globals (`window.SIGI_STATE`, `__NEXT_DATA__`, `localStorage`)
@@ -22,7 +22,7 @@ The hardened DSL **intentionally removes** the `javascript` action type to preve
 
 ## Detailed Automation Inventory
 
-### 1. BrowserAutomationClient (TikTok)
+### 1. TikTokAutomationClient (TikTok)
 
 | Method | Operations | Uses `page.evaluate()`? | Can DSL Express? |
 |--------|------------|------------------------|------------------|
@@ -37,7 +37,7 @@ The hardened DSL **intentionally removes** the `javascript` action type to preve
 | `extractUserData()` (static) | Extract from `window.SIGI_STATE` | ✅ **YES** | ❌ **NO** |
 | `extractAuthData()` (static) | Navigate + extract user data | ✅ **YES** | ❌ **NO** |
 
-**`page.evaluate()` Usage in BrowserAutomationClient:**
+**`page.evaluate()` Usage in TikTokAutomationClient:**
 
 #### Line 182-199: Smart Scrolling Logic
 ```javascript

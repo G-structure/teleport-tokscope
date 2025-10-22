@@ -27,7 +27,8 @@ initializeProxy();
 const WebApiClient = require('./dist/lib/web-api-client.js');
 const BrowserConnection = require('./dist/lib/browser-connection.js');
 const QRExtractor = require('./dist/lib/qr-extractor.js');
-const BrowserAutomationClient = require('./dist/lib/browser-automation-client.js');
+const TikTokAutomationClient = require('./dist/lib/tiktok-automation-client.js');
+const TikTokSession = require('./dist/lib/session/tiktok.js');
 
 class XordiDevTool {
   constructor(options = {}) {
@@ -125,18 +126,8 @@ class XordiDevTool {
   }
 
   async findRecentSession() {
-    try {
-      const outputDir = path.join(__dirname, 'output');
-      const files = await fs.readdir(outputDir);
-      const sessionFiles = files
-        .filter(f => f.startsWith('tiktok-auth-') && f.endsWith('.json'))
-        .map(f => ({ name: f, path: path.join(outputDir, f) }))
-        .sort((a, b) => b.name.localeCompare(a.name)); // Sort by filename (newest first)
-
-      return sessionFiles.length > 0 ? sessionFiles[0].path : null;
-    } catch (error) {
-      return null;
-    }
+    const outputDir = path.join(__dirname, 'output');
+    return await TikTokSession.findRecentSession(outputDir);
   }
 
   async checkHealth() {
@@ -557,15 +548,7 @@ class XordiDevTool {
   }
 
   async navigateToQRLogin() {
-    console.log('🌐 Navigating to TikTok QR login...');
-
-    await this.page.goto('https://www.tiktok.com/login/qrcode', {
-      waitUntil: 'domcontentloaded',
-      timeout: 30000
-    });
-
-    await this.page.waitForTimeout(3000);
-    console.log('✅ Navigated to QR login page');
+    await TikTokSession.navigateToQRLogin(this.page);
   }
 
   async showQRCode() {
@@ -701,30 +684,7 @@ class XordiDevTool {
   }
 
   async waitForLogin() {
-    const timeout = 120000; // 2 minutes
-    const startTime = Date.now();
-
-    console.log('⏳ Waiting for login (timeout: 2 minutes)...');
-
-    while (Date.now() - startTime < timeout) {
-      try {
-        const url = this.page.url();
-
-        if (url.includes('/foryou') ||
-            url.includes('/home') ||
-            (url.includes('tiktok.com') && !url.includes('/login'))) {
-          console.log('✅ Login successful - redirected to home page');
-          return true;
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 1000));
-
-      } catch (error) {
-        // Continue waiting
-      }
-    }
-
-    throw new Error('Login timeout - QR code not scanned within 2 minutes');
+    return await TikTokSession.waitForLogin(this.page);
   }
 
   async saveCurrentSession() {
@@ -753,26 +713,13 @@ class XordiDevTool {
   }
 
   async extractAuthData() {
-    console.log('🔍 Extracting authentication data...');
-    const authData = await BrowserAutomationClient.extractAuthData(this.page);
-    console.log('✅ Authentication data extracted');
-    console.log(`   User: @${authData.user?.username} (${authData.user?.sec_user_id})`);
-    console.log(`   Cookies: ${authData.cookies?.length} items`);
-    console.log(`   Tokens: ${Object.keys(authData.tokens || {}).length} items`);
-    return authData;
+    return await TikTokSession.extractAuthData(this.page);
   }
-
 
   async saveAuthData(authData) {
     await this.ensureOutputDir();
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').substring(0, 19);
-    const filename = `tiktok-auth-${timestamp}.json`;
-    const filepath = path.join(__dirname, 'output', filename);
-
-    await fs.writeFile(filepath, JSON.stringify(authData, null, 2));
-
-    return filepath;
+    const outputDir = path.join(__dirname, 'output');
+    return await TikTokSession.saveSession(authData, outputDir);
   }
 
   async sampleTimeline() {
@@ -867,11 +814,11 @@ class XordiDevTool {
       console.log('🔧 Development mode enabled - container will be reused for faster iterations');
     }
 
-    const BrowserAutomationClient = require('./dist/lib/browser-automation-client');
+    const TikTokAutomationClient = require('./dist/lib/tiktok-automation-client');
     // Use localhost for CDP connection (works on both Linux and macOS)
     const cdpUrl = `http://localhost:9223`;
 
-    const browserClient = new BrowserAutomationClient(this.sessionData, {
+    const browserClient = new TikTokAutomationClient(this.sessionData, {
       ...this.options,
       reuseContainer: this.options.dev,
       cdpUrl: cdpUrl

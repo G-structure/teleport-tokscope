@@ -1,0 +1,97 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Get All Conversations",
+    "description": "Get list of all conversations from ChatGPT sidebar",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "conversations", "list"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/conversations",
+    "method": "GET",
+    "responses": {
+      "200": {
+        "description": "Conversations list retrieved",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "conversations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string" },
+                      "title": { "type": "string" },
+                      "url": { "type": "string" }
+                    }
+                  }
+                },
+                "count": { "type": "integer" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": { "required": true },
+    "rateLimit": { "maxRequests": 20, "windowMs": 60000 }
+  },
+  "capabilities": {
+    "allowedDomains": ["chatgpt.com"],
+    "maxNetworkRequests": 10
+  },
+  "limits": { "maxActions": 15, "maxDuration": 30000 },
+  "actions": [
+    {
+      "id": "navigate-to-chatgpt",
+      "type": "navigate",
+      "params": { "url": "https://chatgpt.com/", "waitUntil": "domcontentloaded" },
+      "timeout": 30000,
+      "description": "Navigate to ChatGPT homepage"
+    },
+    {
+      "id": "wait-for-sidebar",
+      "type": "wait",
+      "params": { "duration": 2000 },
+      "dependencies": ["navigate-to-chatgpt"],
+      "description": "Wait for sidebar to load"
+    },
+    {
+      "id": "extract-conversation-links",
+      "type": "extract-structured",
+      "schema": {
+        "root": "a[href^='/c/']",
+        "multiple": true,
+        "fields": {
+          "href": { "source": "attribute", "attribute": "href" },
+          "id": {
+            "source": "attribute",
+            "attribute": "href",
+            "transform": { "replace": ["/c/", ""] }
+          },
+          "title": { "source": "text", "transform": { "trim": true }, "default": "Untitled" },
+          "url": {
+            "source": "attribute",
+            "attribute": "href",
+            "transform": { "prefix": "https://chatgpt.com" }
+          }
+        },
+        "deduplicate": "id"
+      },
+      "dependencies": ["wait-for-sidebar"],
+      "description": "Extract all conversation links from sidebar"
+    }
+  ],
+  "outputs": {
+    "conversations": { "source": "extract-conversation-links" },
+    "count": {
+      "source": "extract-conversation-links",
+      "transform": { "type": "jmespath", "query": "length(@)" }
+    }
+  }
+}

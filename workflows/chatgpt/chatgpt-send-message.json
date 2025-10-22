@@ -1,0 +1,187 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Send Message",
+    "description": "Send a message to ChatGPT and retrieve the response",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "automation", "ai"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/send",
+    "method": "POST",
+    "bodyParams": [
+      {
+        "name": "message",
+        "type": "string",
+        "required": true,
+        "description": "The message to send to ChatGPT"
+      },
+      {
+        "name": "newConversation",
+        "type": "boolean",
+        "required": false,
+        "default": false,
+        "description": "Start a new conversation"
+      }
+    ],
+    "responses": {
+      "200": {
+        "description": "Message sent successfully",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "response": { "type": "string" },
+                "conversationId": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "rateLimit": {
+      "maxRequests": 30,
+      "windowMs": 60000,
+      "message": "Too many messages, please slow down"
+    }
+  },
+  "capabilities": {
+    "allowedDomains": ["chatgpt.com", "chat.openai.com"],
+    "maxNetworkRequests": 50
+  },
+  "limits": {
+    "maxActions": 30,
+    "maxDuration": 60000
+  },
+  "actions": [
+    {
+      "id": "check-new-conversation",
+      "type": "conditional",
+      "condition": {
+        "operator": "equals",
+        "left": { "type": "variable", "name": "newConversation" },
+        "right": { "type": "literal", "value": true }
+      },
+      "params": {
+        "then": ["start-new-conversation"]
+      },
+      "description": "Start new conversation if requested"
+    },
+    {
+      "id": "start-new-conversation",
+      "type": "navigate",
+      "params": {
+        "url": "https://chatgpt.com/"
+      },
+      "timeout": 30000,
+      "description": "Navigate to ChatGPT homepage for new conversation"
+    },
+    {
+      "id": "wait-for-chatgpt-ready",
+      "type": "wait-selector",
+      "selector": "#prompt-textarea, [data-testid=\"send-button\"]",
+      "params": {
+        "state": "visible"
+      },
+      "timeout": 15000,
+      "dependencies": ["check-new-conversation"],
+      "description": "Wait for chat interface to be ready"
+    },
+    {
+      "id": "fill-message",
+      "type": "fill",
+      "selector": "#prompt-textarea",
+      "params": {
+        "value": "$message",
+        "force": true
+      },
+      "dependencies": ["wait-for-chatgpt-ready"],
+      "description": "Enter the message into the prompt textarea"
+    },
+    {
+      "id": "click-send",
+      "type": "click",
+      "selector": "[data-testid=\"send-button\"]",
+      "dependencies": ["fill-message"],
+      "description": "Click the send button"
+    },
+    {
+      "id": "wait-for-response-start",
+      "type": "wait",
+      "params": {
+        "duration": 2000
+      },
+      "dependencies": ["click-send"],
+      "description": "Wait for ChatGPT to start responding"
+    },
+    {
+      "id": "wait-for-response-complete",
+      "type": "wait-selector",
+      "selector": "[data-testid=\"send-button\"]:not([disabled])",
+      "params": {
+        "state": "visible"
+      },
+      "timeout": 120000,
+      "dependencies": ["wait-for-response-start"],
+      "description": "Wait for ChatGPT to finish typing (send button enabled again)"
+    },
+    {
+      "id": "extract-response",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-testid=\"conversation-turn-3\"], [data-message-author-role=\"assistant\"]",
+        "multiple": false,
+        "fields": {
+          "responseText": {
+            "source": "text",
+            "selector": ".markdown",
+            "transform": {
+              "trim": true
+            },
+            "default": ""
+          },
+          "timestamp": {
+            "source": "constant",
+            "value": "{{timestamp}}"
+          },
+          "hasCodeBlocks": {
+            "source": "parent",
+            "find": {
+              "selector": "pre code",
+              "extractType": "exists"
+            },
+            "default": false
+          }
+        }
+      },
+      "dependencies": ["wait-for-response-complete"],
+      "description": "Extract ChatGPT's response"
+    },
+    {
+      "id": "extract-conversation-id",
+      "type": "extract-url",
+      "params": {
+        "pattern": "/c/([a-f0-9-]+)",
+        "group": 1
+      },
+      "dependencies": ["extract-response"],
+      "description": "Extract conversation ID from URL"
+    }
+  ],
+  "outputs": {
+    "response": {
+      "source": "extract-response",
+      "transform": {
+        "type": "jmespath",
+        "query": "responseText"
+      }
+    },
+    "conversationId": {
+      "source": "extract-conversation-id"
+    }
+  }
+}

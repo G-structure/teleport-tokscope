@@ -1,0 +1,210 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Batch Conversation",
+    "description": "Send multiple messages to ChatGPT in sequence and collect all responses",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "batch", "automation", "conversation"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/batch",
+    "method": "POST",
+    "bodyParams": [
+      {
+        "name": "messages",
+        "type": "array",
+        "required": true,
+        "description": "Array of messages to send in sequence"
+      },
+      {
+        "name": "delayBetweenMessages",
+        "type": "integer",
+        "required": false,
+        "default": 1000,
+        "description": "Delay in milliseconds between messages"
+      }
+    ],
+    "responses": {
+      "200": {
+        "description": "Batch conversation completed",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "conversationId": { "type": "string" },
+                "messages": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "role": { "type": "string" },
+                      "content": { "type": "string" }
+                    }
+                  }
+                },
+                "messageCount": { "type": "integer" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "required": true
+    },
+    "rateLimit": {
+      "maxRequests": 10,
+      "windowMs": 300000,
+      "message": "Too many batch requests"
+    }
+  },
+  "capabilities": {
+    "allowedDomains": ["chatgpt.com"],
+    "maxNetworkRequests": 100
+  },
+  "limits": {
+    "maxActions": 200,
+    "maxDuration": 600000,
+    "maxLoopIterations": 50
+  },
+  "actions": [
+    {
+      "id": "navigate-to-chatgpt",
+      "type": "navigate",
+      "params": {
+        "url": "https://chatgpt.com/",
+        "waitUntil": "domcontentloaded"
+      },
+      "timeout": 30000,
+      "required": true,
+      "description": "Navigate to ChatGPT to start new conversation"
+    },
+    {
+      "id": "wait-for-ready",
+      "type": "wait-selector",
+      "selector": "#prompt-textarea",
+      "params": {
+        "state": "visible",
+        "timeout": 15000
+      },
+      "dependencies": ["navigate-to-chatgpt"],
+      "description": "Wait for chat interface to be ready"
+    },
+    {
+      "id": "send-messages-loop",
+      "type": "loop",
+      "params": {
+        "count": "$messages.length",
+        "actions": ["fill-current-message", "click-send", "wait-for-response-start", "wait-for-response-complete", "delay-between-messages"]
+      },
+      "dependencies": ["wait-for-ready"],
+      "description": "Loop through all messages and send each one"
+    },
+    {
+      "id": "fill-current-message",
+      "type": "fill",
+      "selector": "#prompt-textarea",
+      "params": {
+        "value": "$messages[$loopIndex]",
+        "force": true
+      },
+      "description": "Fill the current message into prompt textarea"
+    },
+    {
+      "id": "click-send",
+      "type": "click",
+      "selector": "[data-testid='send-button']",
+      "dependencies": ["fill-current-message"],
+      "description": "Click send button"
+    },
+    {
+      "id": "wait-for-response-start",
+      "type": "wait",
+      "params": {
+        "duration": 2000
+      },
+      "dependencies": ["click-send"],
+      "description": "Wait for ChatGPT to start generating response"
+    },
+    {
+      "id": "wait-for-response-complete",
+      "type": "wait-selector",
+      "selector": "[data-testid='send-button']:not([disabled])",
+      "params": {
+        "state": "visible",
+        "timeout": 120000
+      },
+      "dependencies": ["wait-for-response-start"],
+      "description": "Wait for response to complete (send button enabled again)"
+    },
+    {
+      "id": "delay-between-messages",
+      "type": "wait",
+      "params": {
+        "duration": "$delayBetweenMessages"
+      },
+      "dependencies": ["wait-for-response-complete"],
+      "description": "Wait before sending next message"
+    },
+    {
+      "id": "extract-conversation-id",
+      "type": "extract-url",
+      "params": {
+        "pattern": "/c/([a-f0-9-]+)",
+        "group": 1
+      },
+      "dependencies": ["send-messages-loop"],
+      "description": "Extract conversation UUID from URL"
+    },
+    {
+      "id": "extract-all-messages",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-author-role]",
+        "multiple": true,
+        "fields": {
+          "messageId": {
+            "source": "data",
+            "attribute": "data-message-id",
+            "default": ""
+          },
+          "role": {
+            "source": "data",
+            "attribute": "data-message-author-role"
+          },
+          "content": {
+            "source": "text",
+            "transform": {
+              "trim": true
+            }
+          },
+          "index": {
+            "source": "constant",
+            "value": "{{index}}"
+          }
+        }
+      },
+      "dependencies": ["extract-conversation-id"],
+      "description": "Extract all messages from completed conversation"
+    }
+  ],
+  "outputs": {
+    "conversationId": {
+      "source": "extract-conversation-id"
+    },
+    "messages": {
+      "source": "extract-all-messages"
+    },
+    "messageCount": {
+      "source": "extract-all-messages",
+      "transform": {
+        "type": "jmespath",
+        "query": "length(@)"
+      }
+    }
+  }
+}

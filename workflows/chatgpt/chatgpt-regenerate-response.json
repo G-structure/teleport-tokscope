@@ -1,0 +1,112 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Regenerate Response",
+    "description": "Regenerate an assistant message (creates a new branch)",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "regenerate", "branches"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/message/regenerate/:messageId",
+    "method": "POST",
+    "pathParams": [
+      { "name": "messageId", "type": "string", "required": true, "description": "Assistant message ID to regenerate" }
+    ],
+    "responses": {
+      "200": {
+        "description": "Response regenerated successfully",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "newBranch": { "type": "integer" },
+                "newResponse": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"], "maxNetworkRequests": 20 },
+  "limits": { "maxActions": 30, "maxDuration": 120000 },
+  "actions": [
+    {
+      "id": "scroll-to-bottom",
+      "type": "scroll",
+      "params": { "direction": "down", "distance": 999999 },
+      "description": "Scroll to bottom where regenerate button appears"
+    },
+    {
+      "id": "hover-message",
+      "type": "hover",
+      "selector": "[data-message-id='$messageId']",
+      "dependencies": ["scroll-to-bottom"],
+      "description": "Hover over message to reveal buttons"
+    },
+    {
+      "id": "wait-for-buttons",
+      "type": "wait",
+      "params": { "duration": 500 },
+      "dependencies": ["hover-message"],
+      "description": "Wait for buttons to appear"
+    },
+    {
+      "id": "click-regenerate",
+      "type": "hover-and-click",
+      "selector": "button[aria-label*='Regenerate'], button[aria-label*='Try again']",
+      "params": { "hoverDelay": 300, "force": true },
+      "dependencies": ["wait-for-buttons"],
+      "description": "Click regenerate button"
+    },
+    {
+      "id": "wait-for-regeneration-start",
+      "type": "wait",
+      "params": { "duration": 2000 },
+      "dependencies": ["click-regenerate"],
+      "description": "Wait for regeneration to start"
+    },
+    {
+      "id": "wait-for-regeneration-complete",
+      "type": "wait-custom-condition",
+      "params": {
+        "condition": {
+          "type": "not",
+          "condition": { "type": "element_exists", "selector": "button[aria-label*='Stop']" }
+        },
+        "polling": 1000
+      },
+      "timeout": 120000,
+      "dependencies": ["wait-for-regeneration-start"],
+      "description": "Wait for response generation to complete"
+    },
+    {
+      "id": "extract-new-response",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-id='$messageId']",
+        "multiple": false,
+        "fields": {
+          "content": { "source": "text", "transform": { "trim": true } },
+          "branchText": {
+            "source": "parent",
+            "maxDepth": 10,
+            "find": { "textMatch": "\\d+\\s*/\\s*\\d+", "extractType": "text" },
+            "default": "1 / 1"
+          }
+        }
+      },
+      "dependencies": ["wait-for-regeneration-complete"],
+      "description": "Extract new response and branch info"
+    }
+  ],
+  "outputs": {
+    "newResponse": { "source": "extract-new-response", "transform": { "type": "jmespath", "query": "content" } },
+    "newBranch": { "source": "extract-new-response", "transform": { "type": "jmespath", "query": "branchText | split(' / ', @) | [0] | to_number(@)" } }
+  }
+}

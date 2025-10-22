@@ -19,7 +19,7 @@
 - `lib/web-api-client.js`
 - `lib/mobile-api-client.js`
 - `lib/watch-history-api-client.js`
-- `lib/browser-automation-client.js`
+- `lib/tiktok-automation-client.js`
 
 **Hardcoded Endpoints Inventory**:
 ```

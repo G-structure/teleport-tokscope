@@ -1,0 +1,44 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Copy Message",
+    "description": "Copy a message to clipboard",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "copy", "clipboard"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/message/copy/:messageId",
+    "method": "POST",
+    "pathParams": [{ "name": "messageId", "type": "string", "required": true }],
+    "responses": { "200": { "description": "Message copied to clipboard" } },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"], "canAccessClipboard": true },
+  "limits": { "maxActions": 10, "maxDuration": 10000 },
+  "actions": [
+    {
+      "id": "hover-message",
+      "type": "hover",
+      "selector": "[data-message-id='$messageId']",
+      "description": "Hover to reveal copy button"
+    },
+    {
+      "id": "wait-for-buttons",
+      "type": "wait",
+      "params": { "duration": 500 },
+      "dependencies": ["hover-message"]
+    },
+    {
+      "id": "click-copy",
+      "type": "click",
+      "selector": "button[aria-label='Copy']",
+      "params": { "force": true },
+      "dependencies": ["wait-for-buttons"],
+      "description": "Click copy button"
+    }
+  ],
+  "outputs": {
+    "success": { "source": "click-copy", "transform": { "type": "constant", "value": true } }
+  }
+}

@@ -1282,7 +1282,7 @@ Both Rabbitize and TokScope are part of the **Teleport ecosystem** and share:
 | **Target Domain** | Any website | Specifically TikTok |
 | **Interaction Model** | Visual coordinates (x, y) | API interception + DOM selectors |
 | **User Interface** | Flow Builder (no-code) | CLI only |
-| **Command System** | Declarative JSON commands | Method calls on `BrowserAutomationClient` |
+| **Command System** | Declarative JSON commands | Method calls on `TikTokAutomationClient` |
 | **AI Integration** | MCP server + Recon vision | N/A |
 | **Export Formats** | JSON, CLI, cURL | Authenticated session files |
 | **Primary Use Case** | Create reusable automations | Collect For You feed, watch history |
@@ -1316,7 +1316,7 @@ await rabbitizeExecute([':wait-for', 'authentication'])
 const cookies = await rabbitizeExtractCookies()
 
 // Pass authenticated session to TokScope
-const tokScopeClient = new BrowserAutomationClient({ cookies })
+const tokScopeClient = new TikTokAutomationClient({ cookies })
 await tokScopeClient.sampleForYouFeed(50)
 ```
 

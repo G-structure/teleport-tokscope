@@ -1,0 +1,108 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Navigate To Branch",
+    "description": "Navigate to a specific branch number for a message",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "branches", "navigation"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/message/navigate-branch/:messageId",
+    "method": "POST",
+    "pathParams": [
+      { "name": "messageId", "type": "string", "required": true }
+    ],
+    "bodyParams": [
+      { "name": "targetBranch", "type": "integer", "required": true, "minimum": 1, "description": "Target branch number (1-indexed)" }
+    ],
+    "responses": {
+      "200": {
+        "description": "Successfully navigated to branch",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "currentBranch": { "type": "integer" },
+                "content": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"], "maxNetworkRequests": 30 },
+  "limits": { "maxActions": 50, "maxDuration": 30000, "maxLoopIterations": 20 },
+  "actions": [
+    {
+      "id": "scroll-message-into-view",
+      "type": "scroll-into-view",
+      "selector": "[data-message-id='$messageId']",
+      "params": { "behavior": "instant", "block": "center" },
+      "description": "Scroll message into view"
+    },
+    {
+      "id": "navigate-to-branch-loop",
+      "type": "loop-until",
+      "params": {
+        "maxIterations": 20,
+        "delay": 800,
+        "condition": {
+          "type": "text_content",
+          "selector": "[data-message-id='$messageId']",
+          "value": "$targetBranch / "
+        },
+        "actions": ["check-and-click-navigation"]
+      },
+      "dependencies": ["scroll-message-into-view"],
+      "description": "Loop until target branch reached"
+    },
+    {
+      "id": "check-and-click-navigation",
+      "type": "conditional",
+      "params": {
+        "condition": {
+          "operator": "element_exists",
+          "selector": "button[aria-label*='Next response']"
+        },
+        "thenActions": ["click-next-or-previous"]
+      },
+      "description": "Navigate to target branch"
+    },
+    {
+      "id": "click-next-or-previous",
+      "type": "click",
+      "selector": "button[aria-label*='Next response'], button[aria-label*='Previous response']",
+      "params": { "force": true },
+      "description": "Click branch navigation button"
+    },
+    {
+      "id": "extract-current-branch",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-id='$messageId']",
+        "multiple": false,
+        "fields": {
+          "content": { "source": "text", "transform": { "trim": true } },
+          "branchText": {
+            "source": "parent",
+            "maxDepth": 10,
+            "find": { "textMatch": "\\d+\\s*/\\s*\\d+", "extractType": "text" },
+            "default": "1 / 1"
+          }
+        }
+      },
+      "dependencies": ["navigate-to-branch-loop"],
+      "description": "Extract current branch info"
+    }
+  ],
+  "outputs": {
+    "currentBranch": { "source": "extract-current-branch", "transform": { "type": "jmespath", "query": "branchText | split(' / ', @) | [0] | to_number(@)" } },
+    "content": { "source": "extract-current-branch", "transform": { "type": "jmespath", "query": "content" } }
+  }
+}

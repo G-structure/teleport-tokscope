@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs').promises;
 const path = require('path');
+const TikTokSession = require('../dist/lib/session/tiktok');
 
 class TikTokNetworkInterceptor {
   constructor() {
@@ -12,41 +13,17 @@ class TikTokNetworkInterceptor {
   }
 
   async findLatestSession() {
-    try {
-      const outputDir = path.join(__dirname, '..', 'output');
-      const files = await fs.readdir(outputDir);
-
-      const authFiles = files
-        .filter(f => f.startsWith('tiktok-auth-') && f.endsWith('.json'))
-        .map(f => ({
-          name: f,
-          path: path.join(outputDir, f),
-          time: fs.stat(path.join(outputDir, f)).then(stats => stats.mtime)
-        }));
-
-      if (authFiles.length === 0) {
-        return null;
-      }
-
-      const filesWithTimes = await Promise.all(authFiles.map(async f => ({
-        ...f,
-        time: await f.time
-      })));
-
-      filesWithTimes.sort((a, b) => b.time - a.time);
-      return filesWithTimes[0].path;
-    } catch (error) {
-      return null;
-    }
+    const outputDir = path.join(__dirname, '..', 'output');
+    return await TikTokSession.findRecentSession(outputDir);
   }
 
   async loadSession(sessionPath) {
-    try {
-      const content = await fs.readFile(sessionPath, 'utf-8');
-      return JSON.parse(content);
-    } catch (error) {
-      throw new Error(`Failed to load session: ${error.message}`);
+    const outputDir = path.join(__dirname, '..', 'output');
+    const sessionData = await TikTokSession.loadSession(sessionPath, outputDir);
+    if (!sessionData) {
+      throw new Error('Failed to load session');
     }
+    return sessionData;
   }
 
   isApiRequest(url) {

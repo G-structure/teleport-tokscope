@@ -1,0 +1,80 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Rate Message",
+    "description": "Rate a message as good or bad",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "rating", "feedback"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/message/rate/:messageId",
+    "method": "POST",
+    "pathParams": [{ "name": "messageId", "type": "string", "required": true }],
+    "bodyParams": [
+      { "name": "rating", "type": "string", "required": true, "enum": ["good", "bad", "clear"], "description": "Rating to apply" }
+    ],
+    "responses": { "200": { "description": "Message rated successfully" } },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"] },
+  "limits": { "maxActions": 15, "maxDuration": 10000 },
+  "actions": [
+    {
+      "id": "hover-message",
+      "type": "hover",
+      "selector": "[data-message-id='$messageId']",
+      "description": "Hover to reveal rating buttons"
+    },
+    {
+      "id": "wait-for-buttons",
+      "type": "wait",
+      "params": { "duration": 500 },
+      "dependencies": ["hover-message"]
+    },
+    {
+      "id": "check-rating-type",
+      "type": "conditional",
+      "params": {
+        "condition": {
+          "operator": "equals",
+          "left": { "type": "variable", "name": "rating" },
+          "right": { "type": "literal", "value": "good" }
+        },
+        "thenActions": ["click-good"],
+        "elseActions": ["check-bad-or-clear"]
+      },
+      "dependencies": ["wait-for-buttons"]
+    },
+    {
+      "id": "click-good",
+      "type": "click",
+      "selector": "button[aria-label='Good response']",
+      "params": { "force": true },
+      "description": "Click good rating button"
+    },
+    {
+      "id": "check-bad-or-clear",
+      "type": "conditional",
+      "params": {
+        "condition": {
+          "operator": "equals",
+          "left": { "type": "variable", "name": "rating" },
+          "right": { "type": "literal", "value": "bad" }
+        },
+        "thenActions": ["click-bad"]
+      },
+      "description": "Check if bad rating"
+    },
+    {
+      "id": "click-bad",
+      "type": "click",
+      "selector": "button[aria-label='Bad response']",
+      "params": { "force": true },
+      "description": "Click bad rating button"
+    }
+  ],
+  "outputs": {
+    "success": { "source": "check-rating-type", "transform": { "type": "constant", "value": true } }
+  }
+}

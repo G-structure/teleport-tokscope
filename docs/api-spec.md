@@ -4,7 +4,12 @@
 
 ### Authentication
 
-**POST /auth/start/:sessionId**
+#### TikTok Authentication
+
+**POST /tiktok/auth/start/:sessionId** ✨ *Preferred*
+
+Start TikTok QR code authentication flow (new namespaced endpoint).
+
 ```json
 Request: {}
 Response: {
@@ -13,22 +18,58 @@ Response: {
 }
 ```
 
+**POST /auth/start/:sessionId** ⚠️ *Legacy - Deprecated*
+
+Start TikTok QR code authentication flow (backward compatible endpoint).
+
+```json
+Request: {}
+Response: {
+  "authSessionId": "uuid",
+  "status": "awaiting_scan"
+}
+```
+
+**Note**: The `/auth/start` endpoint is maintained for backward compatibility but will be deprecated in favor of the namespaced `/tiktok/auth/start` endpoint. New integrations should use the namespaced endpoints.
+
+#### ChatGPT Authentication
+
+**POST /chatgpt/auth/start/:sessionId**
+
+Start ChatGPT manual login authentication flow.
+
+```json
+Request: {}
+Response: {
+  "authSessionId": "uuid",
+  "status": "awaiting_scan",
+  "message": "Navigate to the browser viewer to complete login"
+}
+```
+
+#### Authentication Polling (Both Services)
+
 **GET /auth/poll/:authSessionId**
+
+Poll for authentication completion. Works for both TikTok and ChatGPT auth flows.
+
 ```json
 Response (pending): {
   "status": "awaiting_scan",
-  "qrCodeData": "data:image/png;base64,..."
+  "qrCodeData": "data:image/png;base64,..."  // Only for TikTok
 }
 
 Response (complete): {
   "status": "complete",
-  "sessionData": SessionData
+  "sessionData": SessionData  // Structure depends on service type
 }
 
 Response (failed): {
   "status": "failed"
 }
 ```
+
+**Note**: The `qrCodeData` field is only returned for TikTok authentication (QR code based). ChatGPT authentication uses manual browser login, so no QR code is provided.
 
 ### Session Management
 
@@ -202,39 +243,110 @@ Response: {
 ## Data Types
 
 **SessionData**
+
+SessionData uses a **unified schema** with common fields across all services, plus service-specific fields for backward compatibility.
+
+### Unified Schema Structure
 ```typescript
 {
-  extracted_at: string;
+  service?: "tiktok" | "chatgpt";  // Service identifier
   user: {
+    // Universal fields (present in all services)
+    userId: string;         // Unique user identifier
+    identifier?: string;    // Alternative identifier (username or email)
+    displayName?: string;   // Display name
+
+    // Service-specific fields (for backward compatibility)
+    // TikTok: sec_user_id, username, nickname, uid
+    // ChatGPT: email, name
+    ...serviceSpecificFields
+  };
+  cookies: Array<Cookie>;
+  tokens?: any;
+  timestamp?: string;
+  metadata?: any;
+}
+```
+
+### TikTok SessionData
+```typescript
+{
+  service: "tiktok";
+  user: {
+    // Universal fields (auto-populated)
+    userId: string;         // Maps to sec_user_id
+    identifier: string;     // Maps to username
+    displayName: string;    // Maps to nickname
+
+    // TikTok-specific fields
     sec_user_id: string;
     username: string;
     nickname: string;
     uid: string;
   };
-  cookies: Array<{
-    name: string;
-    value: string;
-    domain?: string;
-    path?: string;
-    expires?: number;
-    httpOnly?: boolean;
-    secure?: boolean;
-    sameSite?: "Strict" | "Lax" | "None";
-  }>;
+  cookies: Array<Cookie>;
   tokens: {
     device_id: string;
     install_id: string;
     sessionid: string;
     msToken: string;
   };
-  metadata: {
-    user_agent: string;
-    extraction_method: string;
-    success: boolean;
-    url?: string;
-  };
+  device_id?: string;
+  timestamp?: string;
+  metadata?: any;
 }
 ```
+
+### ChatGPT SessionData
+```typescript
+{
+  service: "chatgpt";
+  user: {
+    // Universal fields (auto-populated)
+    userId: string;         // Maps to email or userId
+    identifier: string;     // Maps to email
+    displayName?: string;   // Maps to name
+
+    // ChatGPT-specific fields
+    email: string;
+    name?: string;
+  };
+  cookies: Array<Cookie>;
+  tokens?: any;
+  timestamp?: string;
+  metadata?: any;
+}
+```
+
+### Cookie Type
+```typescript
+{
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: "Strict" | "Lax" | "None";
+}
+```
+
+### Unified Session Management
+
+The enclave's SessionManager uses the **universal `userId` field** for all services:
+
+**Session Key Priority:**
+1. **First**: `user.userId` (universal field - preferred)
+2. **Fallback for TikTok**: `user.sec_user_id`
+3. **Fallback for ChatGPT**: `user.email` or `user.identifier`
+4. **Last resort**: Generate random UUID
+
+**Benefits:**
+- Service-agnostic session management
+- Consistent API for all services
+- Backward compatible with existing sessions
+- Easy to add new services
 
 **Video**
 ```typescript
@@ -275,6 +387,43 @@ Error response body:
 - Overrides default `SOCKS_PROXY`/`HTTPS_PROXY` environment variables
 - Proxy is applied via axios/SocksProxyAgent
 
+## Multi-Service Support
+
+The enclave supports multiple services (TikTok and ChatGPT) with isolated session management:
+
+### Service Identification
+- Sessions include a `service` field: `"tiktok"` or `"chatgpt"`
+- The SessionManager uses the universal `userId` field for all services
+- Falls back to service-specific fields if `userId` is not populated
+
+### Authentication Endpoints
+
+**Namespaced Endpoints (Preferred):**
+- **TikTok**: `/tiktok/auth/start/:sessionId`
+- **ChatGPT**: `/chatgpt/auth/start/:sessionId`
+
+**Legacy Endpoints (Backward Compatible):**
+- **TikTok**: `/auth/start/:sessionId` (maps to TikTok, will be deprecated)
+
+### Authentication Flows
+- **TikTok**: QR code based
+  - Endpoints: `/tiktok/auth/start/:sessionId` or `/auth/start/:sessionId` (legacy)
+  - 2-minute timeout
+  - Returns QR code in poll response
+  - User scans with mobile app
+
+- **ChatGPT**: Manual browser login
+  - Endpoint: `/chatgpt/auth/start/:sessionId`
+  - 5-minute timeout
+  - No QR code provided
+  - User logs in via browser viewer
+
+### Session Storage
+- Multiple concurrent users per service
+- Sessions isolated by service + user identifier
+- Automatic cleanup after 1 hour of inactivity
+- In-memory storage (TEE mode) or file-based (CLI mode)
+
 ## TODO
 
 **Not yet implemented or exercised:**
@@ -283,3 +432,4 @@ Error response body:
 - Module loading system (gist-based proprietary modules)
 - Manual session loading UI in dashboard (currently only happens automatically after auth)
 - Dashboard UI for browser container management
+- ChatGPT-specific sampling endpoints (conversation export, message sending, etc.)

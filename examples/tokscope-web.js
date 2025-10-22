@@ -14,7 +14,7 @@
 const express = require('express');
 const fs = require('fs').promises;
 const path = require('path');
-const BrowserAutomationClient = require('../dist/lib/browser-automation-client');
+const TikTokAutomationClient = require('../dist/lib/tiktok-automation-client');
 const QRExtractor = require('../dist/lib/qr-extractor');
 const { chromium } = require('playwright');
 
@@ -61,7 +61,7 @@ async function sampleTimeline(count = 10) {
 
   console.log(`📱 Sampling ${count} videos (${isAuthenticated ? 'authenticated' : 'logged-out'})...`);
 
-  const browserClient = new BrowserAutomationClient(currentSession, {
+  const browserClient = new TikTokAutomationClient(currentSession, {
     reuseContainer: true,
     cdpUrl: CDP_URL
   });
@@ -102,7 +102,7 @@ async function sampleWatchHistory(count = 10) {
   const username = currentSession?.user?.username || 'authenticated';
   console.log(`📜 Sampling ${count} watch history videos...`);
 
-  const browserClient = new BrowserAutomationClient(currentSession, {
+  const browserClient = new TikTokAutomationClient(currentSession, {
     reuseContainer: true,
     cdpUrl: CDP_URL
   });
@@ -272,8 +272,8 @@ app.get('/api/auth/status', async (req, res) => {
       console.log('✅ Authentication successful!');
       authState.status = 'completed';
 
-      // Extract auth data using BrowserAutomationClient
-      const sessionData = await BrowserAutomationClient.extractAuthData(authState.page);
+      // Extract auth data using TikTokAutomationClient
+      const sessionData = await TikTokAutomationClient.extractAuthData(authState.page);
 
       const outputDir = path.join(__dirname, '..', 'output');
       await fs.mkdir(outputDir, { recursive: true });

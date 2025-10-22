@@ -1,0 +1,187 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Check Authentication",
+    "description": "Check if user is currently authenticated with ChatGPT",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "authentication", "status"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/auth/status",
+    "method": "GET",
+    "pathParams": [],
+    "responses": {
+      "200": {
+        "description": "Authentication status checked",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "isAuthenticated": { "type": "boolean" },
+                "currentUrl": { "type": "string" },
+                "hasLoginButton": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "required": false
+    },
+    "rateLimit": {
+      "maxRequests": 30,
+      "windowMs": 60000
+    }
+  },
+  "capabilities": {
+    "allowedDomains": ["chatgpt.com", "chat.openai.com"],
+    "maxNetworkRequests": 5
+  },
+  "limits": {
+    "maxActions": 15,
+    "maxDuration": 20000
+  },
+  "actions": [
+    {
+      "id": "navigate-to-chatgpt",
+      "type": "navigate",
+      "params": {
+        "url": "https://chatgpt.com/",
+        "waitUntil": "domcontentloaded"
+      },
+      "timeout": 30000,
+      "required": true,
+      "description": "Navigate to ChatGPT homepage"
+    },
+    {
+      "id": "wait-for-page-load",
+      "type": "wait",
+      "params": {
+        "duration": 2000
+      },
+      "dependencies": ["navigate-to-chatgpt"],
+      "description": "Wait for page to fully load"
+    },
+    {
+      "id": "check-login-url",
+      "type": "extract-url",
+      "params": {},
+      "dependencies": ["wait-for-page-load"],
+      "description": "Get current URL to check for /auth/login"
+    },
+    {
+      "id": "check-login-button",
+      "type": "extract-structured",
+      "schema": {
+        "root": "body",
+        "multiple": false,
+        "fields": {
+          "hasLoginButton": {
+            "source": "parent",
+            "maxDepth": 1,
+            "find": {
+              "selector": "button[data-testid='login-button']",
+              "extractType": "exists"
+            },
+            "default": false
+          },
+          "hasPromptTextarea": {
+            "source": "parent",
+            "maxDepth": 1,
+            "find": {
+              "selector": "#prompt-textarea",
+              "extractType": "exists"
+            },
+            "default": false
+          },
+          "hasSendButton": {
+            "source": "parent",
+            "maxDepth": 1,
+            "find": {
+              "selector": "[data-testid='send-button']",
+              "extractType": "exists"
+            },
+            "default": false
+          }
+        }
+      },
+      "dependencies": ["check-login-url"],
+      "description": "Check for login button or chat interface elements"
+    },
+    {
+      "id": "determine-auth-status",
+      "type": "conditional",
+      "params": {
+        "condition": {
+          "operator": "or",
+          "conditions": [
+            {
+              "operator": "contains",
+              "left": {
+                "type": "result",
+                "path": "check-login-url"
+              },
+              "right": {
+                "type": "literal",
+                "value": "/auth/login"
+              }
+            },
+            {
+              "operator": "equals",
+              "left": {
+                "type": "result",
+                "path": "check-login-button.hasLoginButton"
+              },
+              "right": {
+                "type": "literal",
+                "value": true
+              }
+            }
+          ]
+        },
+        "thenActions": ["mark-not-authenticated"],
+        "elseActions": ["mark-authenticated"]
+      },
+      "dependencies": ["check-login-button"],
+      "description": "Determine if user is authenticated"
+    },
+    {
+      "id": "mark-not-authenticated",
+      "type": "log-debug",
+      "params": {
+        "message": "User is NOT authenticated - login page detected",
+        "level": "info"
+      },
+      "description": "Log not authenticated status"
+    },
+    {
+      "id": "mark-authenticated",
+      "type": "log-debug",
+      "params": {
+        "message": "User IS authenticated - chat interface detected",
+        "level": "info"
+      },
+      "description": "Log authenticated status"
+    }
+  ],
+  "outputs": {
+    "isAuthenticated": {
+      "source": "check-login-button",
+      "transform": {
+        "type": "jmespath",
+        "query": "!hasLoginButton && hasPromptTextarea"
+      }
+    },
+    "currentUrl": {
+      "source": "check-login-url"
+    },
+    "interfaceElements": {
+      "source": "check-login-button"
+    }
+  }
+}

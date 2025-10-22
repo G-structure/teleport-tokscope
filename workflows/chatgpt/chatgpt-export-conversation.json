@@ -1,0 +1,67 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Export Current Conversation",
+    "description": "Export the current conversation with all messages",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "export", "conversation"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/conversation/export",
+    "method": "POST",
+    "responses": { "200": { "description": "Conversation exported successfully" } },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"] },
+  "limits": { "maxActions": 15, "maxDuration": 15000 },
+  "actions": [
+    {
+      "id": "extract-conversation-id",
+      "type": "extract-url",
+      "params": { "pattern": "/c/([a-f0-9-]+)", "group": 1 },
+      "description": "Extract conversation UUID from URL"
+    },
+    {
+      "id": "extract-title",
+      "type": "extract-structured",
+      "schema": {
+        "root": "body",
+        "multiple": false,
+        "fields": {
+          "title": { "source": "text", "selector": "title", "transform": { "replace": [" \\| ChatGPT", ""], "trim": true }, "default": "Untitled" }
+        }
+      },
+      "dependencies": ["extract-conversation-id"],
+      "description": "Extract conversation title"
+    },
+    {
+      "id": "extract-all-messages",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-message-author-role]",
+        "multiple": true,
+        "fields": {
+          "role": { "source": "data", "attribute": "data-message-author-role" },
+          "content": { "source": "text", "transform": { "trim": true } },
+          "timestamp": { "source": "constant", "value": "{{timestamp}}" }
+        }
+      },
+      "dependencies": ["extract-title"],
+      "description": "Extract all messages"
+    }
+  ],
+  "outputs": {
+    "conversation": {
+      "source": "extract-all-messages",
+      "transform": {
+        "type": "jmespath",
+        "query": "{id: @.conversationId, title: @.title, messages: @, created_at: '{{timestamp}}', updated_at: '{{timestamp}}'}"
+      }
+    },
+    "messageCount": {
+      "source": "extract-all-messages",
+      "transform": { "type": "jmespath", "query": "length(@)" }
+    }
+  }
+}

@@ -2543,7 +2543,7 @@ main().catch(console.error)
 
 **Output matches style of:**
 - `chatgptscope.js` — ChatGPT automation
-- `tokscope.js` — TikTok automation (BrowserAutomationClient)
+- `tokscope.js` — TikTok automation (TikTokAutomationClient)
 
 ---
 
@@ -2612,7 +2612,7 @@ main().catch(console.error)
 ```
 teleport-tokscope/
 ├── lib/                          # Existing TikTok/ChatGPT automation
-│   ├── browser-automation-client.ts
+│   ├── tiktok-automation-client.ts
 │   ├── chatgpt-automation-client.ts
 │   └── ...
 ├── tokscope.js                   # Existing TikTok CLI

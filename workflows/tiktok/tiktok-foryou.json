@@ -1,0 +1,199 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "TikTok For You Feed Sampler",
+    "description": "Sample videos from TikTok For You feed using browser automation",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["tiktok", "sampling", "for-you"]
+  },
+  "api": {
+    "endpoint": "/api/tiktok/foryou/:sessionId",
+    "method": "POST",
+    "pathParams": [
+      {
+        "name": "sessionId",
+        "type": "string",
+        "required": true,
+        "description": "TikTok session ID for authenticated sampling"
+      }
+    ],
+    "bodyParams": [
+      {
+        "name": "count",
+        "type": "integer",
+        "required": false,
+        "default": 10,
+        "minimum": 1,
+        "maximum": 50,
+        "description": "Number of videos to sample"
+      }
+    ],
+    "responses": {
+      "200": {
+        "description": "Successfully sampled For You feed",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "videos": {
+                  "type": "array",
+                  "items": { "type": "object" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "required": false
+    },
+    "rateLimit": {
+      "maxRequests": 10,
+      "windowMs": 60000,
+      "message": "Too many sampling requests, please try again later"
+    }
+  },
+  "capabilities": {
+    "allowedDomains": ["tiktok.com", "www.tiktok.com"],
+    "maxNetworkRequests": 100,
+    "canSaveFiles": false,
+    "canAccessSession": true,
+    "canAccessClipboard": false
+  },
+  "limits": {
+    "maxActions": 50,
+    "maxDuration": 120000,
+    "maxLoopIterations": 100
+  },
+  "actions": [
+    {
+      "id": "navigate-to-foryou",
+      "type": "navigate",
+      "params": {
+        "url": "https://www.tiktok.com/foryou",
+        "waitUntil": "domcontentloaded"
+      },
+      "timeout": 30000,
+      "required": true,
+      "description": "Navigate to TikTok For You page"
+    },
+    {
+      "id": "wait-for-page-load",
+      "type": "wait",
+      "params": {
+        "duration": 3000
+      },
+      "dependencies": ["navigate-to-foryou"],
+      "description": "Wait for initial content to load"
+    },
+    {
+      "id": "setup-network-intercept",
+      "type": "intercept",
+      "params": {
+        "pattern": "/api/recommend/item_list/",
+        "action": "capture"
+      },
+      "dependencies": ["navigate-to-foryou"],
+      "description": "Intercept For You API requests"
+    },
+    {
+      "id": "extract-initial-videos",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-e2e=\"recommend-list-item-container\"]",
+        "multiple": true,
+        "fields": {
+          "videoId": {
+            "source": "attribute",
+            "attribute": "data-e2e-video-id",
+            "default": null
+          },
+          "author": {
+            "source": "text",
+            "selector": "[data-e2e=\"video-author-uniqueid\"]",
+            "default": "unknown"
+          },
+          "description": {
+            "source": "text",
+            "selector": "[data-e2e=\"video-desc\"]",
+            "transform": {
+              "trim": true
+            },
+            "default": ""
+          },
+          "likes": {
+            "source": "text",
+            "selector": "[data-e2e=\"like-count\"]",
+            "transform": {
+              "parseNumber": {
+                "format": "int"
+              }
+            },
+            "default": 0
+          },
+          "url": {
+            "source": "computed-field",
+            "expression": "`https://www.tiktok.com/@${obj.author}/video/${obj.videoId}`"
+          }
+        },
+        "deduplicate": "videoId",
+        "limit": 10
+      },
+      "dependencies": ["wait-for-page-load"],
+      "required": false,
+      "description": "Extract video data from DOM as fallback"
+    },
+    {
+      "id": "scroll-and-collect",
+      "type": "loop",
+      "params": {
+        "count": "$count",
+        "actions": ["scroll-to-next-video", "wait-between-scrolls"]
+      },
+      "dependencies": ["extract-initial-videos"],
+      "description": "Scroll through feed to trigger more API calls"
+    },
+    {
+      "id": "scroll-to-next-video",
+      "type": "scroll",
+      "params": {
+        "behavior": "smooth",
+        "block": "start"
+      },
+      "selector": "[data-e2e=\"recommend-list-item-container\"]",
+      "description": "Scroll to next video"
+    },
+    {
+      "id": "wait-between-scrolls",
+      "type": "wait",
+      "params": {
+        "duration": 2000
+      },
+      "description": "Wait for API requests to complete"
+    },
+    {
+      "id": "get-intercepted-data",
+      "type": "extract",
+      "params": {
+        "source": "intercepted",
+        "pattern": "/api/recommend/item_list/"
+      },
+      "dependencies": ["scroll-and-collect"],
+      "description": "Retrieve captured API responses"
+    }
+  ],
+  "outputs": {
+    "videos": {
+      "source": "get-intercepted-data",
+      "transform": {
+        "type": "jmespath",
+        "query": "responses[].itemList[]"
+      }
+    }
+  }
+}

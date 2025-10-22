@@ -151,7 +151,7 @@ node workbench.js test "div.video-container"
 ```
 
 ### 5. Develop Sampling Logic
-Edit `lib/browser-automation-client.ts` or `lib/web-api-client.ts`:
+Edit `lib/tiktok-automation-client.ts` or `lib/web-api-client.ts`:
 ```bash
 npm run build
 node workbench.js 5  # Test with 5 videos
@@ -174,7 +174,7 @@ node workbench.js stop
 The workbench helps you understand two main sampling approaches:
 
 ### Browser Automation (Playwright)
-- Uses `lib/browser-automation-client.ts`
+- Uses `lib/tiktok-automation-client.ts`
 - Navigates TikTok like a user
 - Extracts data from DOM elements
 - Works for any visible content

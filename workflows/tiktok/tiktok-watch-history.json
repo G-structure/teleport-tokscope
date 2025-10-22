@@ -1,0 +1,233 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "TikTok Watch History Sampler",
+    "description": "Sample videos from TikTok watch history using browser automation",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["tiktok", "watch-history", "sampling"]
+  },
+  "api": {
+    "endpoint": "/api/tiktok/watch-history/:sessionId",
+    "method": "POST",
+    "pathParams": [
+      {
+        "name": "sessionId",
+        "type": "string",
+        "required": true,
+        "description": "TikTok session ID for authenticated sampling"
+      }
+    ],
+    "bodyParams": [
+      {
+        "name": "count",
+        "type": "integer",
+        "required": false,
+        "default": 20,
+        "minimum": 1,
+        "maximum": 100,
+        "description": "Number of watch history items to sample"
+      }
+    ],
+    "responses": {
+      "200": {
+        "description": "Successfully sampled watch history",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "success": { "type": "boolean" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "videos": {
+                  "type": "array",
+                  "items": { "type": "object" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "auth": {
+      "required": true,
+      "type": "session"
+    },
+    "rateLimit": {
+      "maxRequests": 5,
+      "windowMs": 60000,
+      "message": "Too many watch history requests, please try again later"
+    }
+  },
+  "capabilities": {
+    "allowedDomains": ["tiktok.com", "www.tiktok.com"],
+    "maxNetworkRequests": 50,
+    "canSaveFiles": false,
+    "canAccessSession": true
+  },
+  "limits": {
+    "maxActions": 40,
+    "maxDuration": 90000,
+    "maxLoopIterations": 100
+  },
+  "actions": [
+    {
+      "id": "navigate-to-profile",
+      "type": "navigate",
+      "params": {
+        "url": "https://www.tiktok.com/",
+        "waitUntil": "domcontentloaded"
+      },
+      "timeout": 30000,
+      "required": true,
+      "description": "Navigate to TikTok homepage"
+    },
+    {
+      "id": "wait-initial",
+      "type": "wait",
+      "params": {
+        "duration": 2000
+      },
+      "dependencies": ["navigate-to-profile"],
+      "description": "Wait for initial page load"
+    },
+    {
+      "id": "click-profile-menu",
+      "type": "click",
+      "selector": "[data-e2e=\"user-avatar\"]",
+      "dependencies": ["wait-initial"],
+      "timeout": 10000,
+      "description": "Click on user profile avatar"
+    },
+    {
+      "id": "wait-for-menu",
+      "type": "wait",
+      "params": {
+        "duration": 1000
+      },
+      "dependencies": ["click-profile-menu"],
+      "description": "Wait for profile menu to appear"
+    },
+    {
+      "id": "click-watch-history",
+      "type": "click",
+      "selector": "[href*=\"/watch-history\"]",
+      "dependencies": ["wait-for-menu"],
+      "timeout": 10000,
+      "description": "Navigate to watch history page"
+    },
+    {
+      "id": "setup-network-intercept",
+      "type": "intercept",
+      "params": {
+        "pattern": "/tiktok/watch/history/list/",
+        "action": "capture"
+      },
+      "dependencies": ["click-watch-history"],
+      "description": "Intercept watch history API requests"
+    },
+    {
+      "id": "wait-for-history-page",
+      "type": "wait-selector",
+      "selector": "[data-e2e=\"watch-history-item\"]",
+      "params": {
+        "state": "visible"
+      },
+      "timeout": 15000,
+      "dependencies": ["click-watch-history"],
+      "description": "Wait for watch history items to load"
+    },
+    {
+      "id": "extract-history-items",
+      "type": "extract-structured",
+      "schema": {
+        "root": "[data-e2e=\"watch-history-item\"]",
+        "multiple": true,
+        "fields": {
+          "videoId": {
+            "source": "attribute",
+            "attribute": "data-video-id",
+            "default": null
+          },
+          "author": {
+            "source": "text",
+            "selector": "[data-e2e=\"video-author\"]",
+            "transform": {
+              "trim": true
+            },
+            "default": "unknown"
+          },
+          "description": {
+            "source": "text",
+            "selector": "[data-e2e=\"video-description\"]",
+            "transform": {
+              "trim": true
+            },
+            "default": ""
+          },
+          "watchedAt": {
+            "source": "text",
+            "selector": "[data-e2e=\"watch-time\"]",
+            "default": null
+          },
+          "thumbnailUrl": {
+            "source": "attribute",
+            "attribute": "src",
+            "selector": "img[data-e2e=\"video-thumbnail\"]",
+            "default": null
+          }
+        },
+        "deduplicate": "videoId",
+        "limit": 100
+      },
+      "dependencies": ["wait-for-history-page"],
+      "description": "Extract watch history items from DOM"
+    },
+    {
+      "id": "scroll-to-load-more",
+      "type": "loop",
+      "params": {
+        "count": 5,
+        "actions": ["scroll-down", "wait-for-load"]
+      },
+      "dependencies": ["extract-history-items"],
+      "description": "Scroll to load more history items"
+    },
+    {
+      "id": "scroll-down",
+      "type": "scroll",
+      "params": {
+        "direction": "down",
+        "distance": 1000
+      },
+      "description": "Scroll down the page"
+    },
+    {
+      "id": "wait-for-load",
+      "type": "wait",
+      "params": {
+        "duration": 2000
+      },
+      "description": "Wait for new items to load"
+    },
+    {
+      "id": "get-intercepted-data",
+      "type": "extract",
+      "params": {
+        "source": "intercepted",
+        "pattern": "/tiktok/watch/history/list/"
+      },
+      "dependencies": ["scroll-to-load-more"],
+      "description": "Retrieve captured watch history API responses"
+    }
+  ],
+  "outputs": {
+    "videos": {
+      "source": "get-intercepted-data",
+      "transform": {
+        "type": "jmespath",
+        "query": "responses[].aweme_list[]"
+      }
+    }
+  }
+}

@@ -14,7 +14,7 @@ Teleport TokScope uses **Chrome DevTools Protocol (CDP)** to enable programmatic
 │  - tokscope.js                                  │
 │  - chatgptscope.js                              │
 │  - workbench.js                                 │
-│  - BrowserAutomationClient                      │
+│  - TikTokAutomationClient                       │
 │  - ChatGPTAutomationClient                      │
 └──────────────┬──────────────────────────────────┘
                │
@@ -394,7 +394,7 @@ ws.on('message', (data) => {
 
 ### Connection Setup
 
-**Basic Connection** (`lib/browser-automation-client.ts:62-77`):
+**Basic Connection** (`lib/tiktok-automation-client.ts:62-77`):
 
 ```typescript
 import { chromium } from 'playwright';
@@ -473,7 +473,7 @@ const page2 = browser2.contexts()[0].pages()[0];
 
 ### Setup
 
-**Location**: `lib/browser-automation-client.ts:79-130`
+**Location**: `lib/tiktok-automation-client.ts:79-130`
 
 ```typescript
 page.on('response', async response => {

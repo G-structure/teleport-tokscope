@@ -21,33 +21,26 @@ const {
   navigateToBranch
 } = require('../dist/lib/chatgpt-message-interactions');
 const ConversationStateManager = require('../dist/lib/chatgpt-conversation-state').default;
+const ChatGPTSession = require('../dist/lib/session/chatgpt');
 const fs = require('fs');
 const path = require('path');
 
 const CDP_URL = 'http://localhost:9223';
 
-function loadMostRecentSession() {
+async function loadMostRecentSession() {
   const outputDir = 'output';
-  if (!fs.existsSync(outputDir)) {
-    throw new Error('No output directory found');
-  }
+  const sessionData = await ChatGPTSession.loadSession(undefined, outputDir);
 
-  const files = fs.readdirSync(outputDir);
-  const authFiles = files.filter(f => f.startsWith('chatgpt-auth-') && f.endsWith('.json'));
-
-  if (authFiles.length === 0) {
+  if (!sessionData) {
     throw new Error('No auth session found. Run: node chatgptscope.js auth');
   }
 
-  authFiles.sort((a, b) => {
-    const aTime = parseInt(a.match(/chatgpt-auth-(\d+)\.json/)?.[1] || '0');
-    const bTime = parseInt(b.match(/chatgpt-auth-(\d+)\.json/)?.[1] || '0');
-    return bTime - aTime;
-  });
+  const sessionPath = await ChatGPTSession.findRecentSession(outputDir);
+  if (sessionPath) {
+    console.log(`📂 Loading session: ${sessionPath}\n`);
+  }
 
-  const sessionPath = path.join(outputDir, authFiles[0]);
-  console.log(`📂 Loading session: ${sessionPath}\n`);
-  return JSON.parse(fs.readFileSync(sessionPath, 'utf-8'));
+  return sessionData;
 }
 
 async function main() {
@@ -61,7 +54,7 @@ async function main() {
 
   try {
     // Load auth session
-    const sessionData = loadMostRecentSession();
+    const sessionData = await loadMostRecentSession();
 
     // Step 1: Create new conversation with state tracking
     console.log('📝 Step 1: Create new conversation with state tracking\n');

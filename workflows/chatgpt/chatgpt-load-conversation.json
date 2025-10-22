@@ -1,0 +1,53 @@
+{
+  "version": "3.0",
+  "metadata": {
+    "name": "ChatGPT Load Conversation",
+    "description": "Load an existing conversation by UUID",
+    "author": "Tokscope",
+    "version": "1.0.0",
+    "tags": ["chatgpt", "load", "conversation"]
+  },
+  "api": {
+    "endpoint": "/api/chatgpt/conversation/load/:conversationId",
+    "method": "GET",
+    "pathParams": [{ "name": "conversationId", "type": "string", "required": true, "description": "Conversation UUID" }],
+    "responses": { "200": { "description": "Conversation loaded" } },
+    "auth": { "required": true }
+  },
+  "capabilities": { "allowedDomains": ["chatgpt.com"] },
+  "limits": { "maxActions": 15, "maxDuration": 20000 },
+  "actions": [
+    {
+      "id": "navigate-to-conversation",
+      "type": "navigate",
+      "params": { "url": "https://chatgpt.com/c/$conversationId", "waitUntil": "domcontentloaded" },
+      "timeout": 30000,
+      "description": "Navigate to conversation"
+    },
+    {
+      "id": "wait-for-messages",
+      "type": "wait-selector",
+      "selector": "[data-message-author-role]",
+      "params": { "state": "visible", "timeout": 10000 },
+      "dependencies": ["navigate-to-conversation"],
+      "description": "Wait for messages to load"
+    },
+    {
+      "id": "extract-title",
+      "type": "extract-structured",
+      "schema": {
+        "root": "body",
+        "multiple": false,
+        "fields": {
+          "title": { "source": "text", "selector": "title", "transform": { "replace": [" \\| ChatGPT", ""], "trim": true }, "default": "Untitled" }
+        }
+      },
+      "dependencies": ["wait-for-messages"],
+      "description": "Extract conversation title"
+    }
+  ],
+  "outputs": {
+    "conversationId": { "source": "navigate-to-conversation", "transform": { "type": "constant", "value": "$conversationId" } },
+    "title": { "source": "extract-title", "transform": { "type": "jmespath", "query": "title" } }
+  }
+}
