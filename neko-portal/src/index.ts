@@ -33,5 +33,5 @@ export type {
   ChatMessage,
 } from './stores'
 
-// Component exports (will be added in Phase 3)
-// export * from './components'
+// Component exports
+export * from './components'

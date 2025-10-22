@@ -76,10 +76,103 @@ npm run type-check
 
 ## Architecture
 
-- **Core** - Framework-agnostic WebRTC/WebSocket client
-- **Stores** - SolidJS reactive state management
-- **Components** - Full-featured UI components
-- **Hooks** - Reusable composition utilities
+### Three-Phase Implementation ✅ COMPLETE
+
+**Phase 1: Core Client** ✅
+- Framework-agnostic WebRTC/WebSocket foundation
+- Binary protocol for low-latency input (mouse, keyboard, touch)
+- Event system with 50+ event handlers
+- Guacamole Keyboard integration for cross-platform key handling
+
+**Phase 2: State Management** ✅
+- SolidJS stores for reactive state (video, remote, connection, user, chat, settings, files)
+- Context provider for global access
+- Integration with client via callbacks
+
+**Phase 3: Components** ✅
+- **Player Components**: NekoPlayer, VideoElement, VideoOverlay, EmotesLayer, PlayOverlay
+- **Control Components**: Controls, ControlBar, VolumeControl, ResolutionPicker
+- Full UI integration with auto-hide controls and fullscreen support
+
+## Components API
+
+### NekoPlayer
+
+Main player component integrating all functionality:
+
+```tsx
+<NekoPlayer
+  class="custom-class"
+  showControls={true}
+  showControlBar={true}
+/>
+```
+
+**Props:**
+- `class?: string` - Custom CSS class
+- `style?: string | Record<string, string>` - Custom styles
+- `showControls?: boolean` - Show top control bar (default: true)
+- `showControlBar?: boolean` - Show bottom control bar (default: true)
+
+### Individual Components
+
+Build custom layouts using individual components:
+
+```tsx
+import {
+  VideoElement,
+  VideoOverlay,
+  EmotesLayer,
+  PlayOverlay,
+  Controls,
+  ControlBar,
+} from '@teleport/neko-portal'
+
+function CustomPlayer() {
+  return (
+    <div class="my-player">
+      <VideoElement />
+      <VideoOverlay />
+      <EmotesLayer />
+      <PlayOverlay />
+      <Controls />
+      <ControlBar />
+    </div>
+  )
+}
+```
+
+## Stores & Hooks
+
+Access reactive state throughout your app:
+
+```tsx
+import {
+  useVideoStore,
+  useRemoteStore,
+  useConnectionStore,
+  useUserStore,
+  useChatStore,
+  useNekoClient,
+} from '@teleport/neko-portal'
+
+function MyComponent() {
+  const video = useVideoStore()
+  const remote = useRemoteStore()
+  const client = useNekoClient()
+
+  // Reactive state
+  const isConnected = connection.state.connected
+  const hasControl = remote.controlling()
+  const resolution = video.resolution()
+
+  // Actions
+  const requestControl = () => client.sendMessage('control/request')
+  const changeRes = () => client.sendMessage('screen/set', {
+    width: 1920, height: 1080, rate: 60
+  })
+}
+```
 
 ## License
 
